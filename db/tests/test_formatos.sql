@@ -156,4 +156,77 @@ END $t$;
 SELECT pg_temp.espera_error($$SELECT crear_simulacro('Sim', _test_de_oposicion_por_titulo('00000000-0000-0000-0000-0000000000b1', 'Memoria sync'), 5, 10)$$,
     'test_no_apto_simulacro');
 
+
+-- ── registrar_respuesta: «a medias», cajas, fallos y gamificación ────────
+CREATE OR REPLACE FUNCTION pg_temp.gamif() RETURNS text LANGUAGE sql AS $$
+    SELECT md5(COALESCE((SELECT jsonb_agg(to_jsonb(g)) FROM usuario_gamificacion g WHERE usuario_id = jwt_usuario_id())::text, '')
+            || COALESCE((SELECT jsonb_agg(to_jsonb(l)) FROM logros_usuario l WHERE usuario_id = jwt_usuario_id())::text, '')
+            || COALESCE((SELECT jsonb_agg(to_jsonb(r)) FROM retos_usuario r WHERE usuario_id = jwt_usuario_id())::text, ''));
+$$;
+DO $t$
+DECLARE
+    v_t uuid := _test_de_oposicion_por_titulo('00000000-0000-0000-0000-0000000000b1', 'Memoria sync');
+    v_tj uuid; v_hu uuid; v_mc uuid; v_int uuid; v_g text; v_u timestamptz; j jsonb;
+BEGIN
+    SELECT id INTO v_tj FROM preguntas WHERE enunciado = 'T15 · Di los principios';
+    SELECT id INTO v_hu FROM preguntas WHERE enunciado = 'Brechas en ____ horas';
+    SELECT id INTO v_mc FROM preguntas WHERE enunciado = 'Sin formato';
+    DELETE FROM repasos WHERE usuario_id = jwt_usuario_id();
+    DELETE FROM marcadores WHERE usuario_id = jwt_usuario_id();
+    v_int := (iniciar_intento(v_t, 'quiz', 'Memoria sync', ARRAY[v_mc, v_tj, v_hu])->>'attempt_id')::uuid;
+
+    -- A medias en caja 4: la caja no cambia, ultima_en = ahora, sin tocar aciertos/fallos ni el marcador de fallo.
+    INSERT INTO repasos(usuario_id, pregunta_id, caja, aciertos, fallos, ultima_en)
+    VALUES (jwt_usuario_id(), v_tj, 4, 3, 1, now() - interval '20 days');
+    INSERT INTO marcadores(usuario_id, tipo, pregunta_id, contador, actualizado_en)
+    VALUES (jwt_usuario_id(), 'fallo', v_tj, 1, now());
+    v_g := pg_temp.gamif();
+    j := registrar_respuesta(v_int, v_tj, 'A medias', false, false, true);
+    ASSERT (SELECT (caja, aciertos, fallos) = (4, 3, 1) AND ultima_en > now() - interval '1 minute'
+              FROM repasos WHERE usuario_id = jwt_usuario_id() AND pregunta_id = v_tj), 'a medias deja la caja';
+    ASSERT EXISTS (SELECT 1 FROM marcadores WHERE usuario_id = jwt_usuario_id() AND tipo = 'fallo' AND pregunta_id = v_tj),
+           'a medias no quita el fallo';
+    ASSERT (SELECT parcial AND NOT correcta FROM respuestas WHERE intento_id = v_int AND pregunta_id = v_tj), 'respuesta parcial';
+    ASSERT j->'logros_desbloqueados' = '[]', 'devuelve el mismo jsonb';
+    ASSERT pg_temp.gamif() = v_g, 'tarjeta: sin gamificación';
+
+    -- A medias en una pregunta nueva: caja 1 y sin marcador de fallo.
+    PERFORM registrar_respuesta(v_int, v_hu, 'A medias', false, false, true);
+    ASSERT (SELECT caja FROM repasos WHERE usuario_id = jwt_usuario_id() AND pregunta_id = v_hu) = 1, 'nueva a medias → caja 1';
+    ASSERT NOT EXISTS (SELECT 1 FROM marcadores WHERE usuario_id = jwt_usuario_id() AND tipo = 'fallo' AND pregunta_id = v_hu),
+           'a medias no crea fallo';
+
+    -- Tarjeta sabida: sube la caja como en opciones; tampoco da gamificación.
+    DELETE FROM respuestas WHERE intento_id = v_int;
+    PERFORM registrar_respuesta(v_int, v_tj, 'Destapada', true, false);
+    ASSERT (SELECT caja FROM repasos WHERE usuario_id = jwt_usuario_id() AND pregunta_id = v_tj) = 5, 'tarjeta sabida sube';
+    ASSERT pg_temp.gamif() = v_g, 'tarjeta sabida: sin gamificación';
+    -- Hueco fallado: baja 2 y entra en fallos.
+    PERFORM registrar_respuesta(v_int, v_hu, '73', false, false);
+    ASSERT EXISTS (SELECT 1 FROM marcadores WHERE usuario_id = jwt_usuario_id() AND tipo = 'fallo' AND pregunta_id = v_hu),
+           'hueco fallado → fallos';
+    -- Opciones: la gamificación sigue funcionando.
+    PERFORM registrar_respuesta(v_int, v_mc, 'a', true, false);
+    ASSERT pg_temp.gamif() <> v_g, 'opciones: con gamificación';
+
+    -- XP de fin de test: solo cuentan las preguntas de opciones (1 de 1 acertada).
+    j := finalizar_intento(v_int);
+    ASSERT (j->>'total_preg')::int = 1 AND (j->>'correctas')::int = 1, 'finalizar_intento: ' || j::text;
+
+    -- Estadísticas: las respuestas de memoria no cuentan en la nota.
+    ASSERT (mi_progreso()->>'nota_general')::numeric = 10, 'mi_progreso: ' || mi_progreso()::text;
+    ASSERT jsonb_path_query_first(mi_progreso_detallado(), '$.por_test[*].intentos[*] ? (@.correct == 1)') ->> 'wrong' = '0',
+           'mi_progreso_detallado: ' || mi_progreso_detallado()::text;
+
+    -- Un intento solo de memoria: sin XP y sin nota.
+    v_int := (iniciar_intento(v_t, 'quiz', 'Memoria sync', ARRAY[v_tj])->>'attempt_id')::uuid;
+    PERFORM registrar_respuesta(v_int, v_tj, 'Destapada', true, false);
+    v_g := pg_temp.gamif();
+    j := finalizar_intento(v_int);
+    ASSERT (j->>'xp')::int = 0, 'solo memoria: 0 XP ' || j::text;
+    ASSERT pg_temp.gamif() = v_g, 'solo memoria: sin retos de test terminado';
+    ASSERT jsonb_array_length(jsonb_path_query_array(mi_progreso_detallado(), '$.por_test[*].intentos[*]')) = 1,
+           'el intento solo de memoria no tiene nota';
+END $t$;
+
 \echo 'test_formatos.sql: OK'

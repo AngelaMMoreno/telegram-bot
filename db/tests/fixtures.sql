@@ -9,6 +9,11 @@ INSERT INTO config(clave, valor) VALUES ('ritmos_repaso', jsonb_build_object(
     'relajado',  jsonb_build_array(48,  168, 504, 1080, 2160, 4320, 8760)))
 ON CONFLICT DO NOTHING;
 
+-- Un reto diario, para comprobar si una respuesta pasa por la gamificación.
+INSERT INTO retos_catalogo(codigo, titulo, descripcion, periodo, objetivo)
+SELECT 'diario_responder_30', 'Responde 30', 'Prueba', 'diario', 30
+WHERE NOT EXISTS (SELECT 1 FROM retos_catalogo WHERE codigo = 'diario_responder_30');
+
 -- Ejecuta p_sql y comprueba que falla con el mensaje p_error.
 CREATE OR REPLACE FUNCTION pg_temp.espera_error(p_sql text, p_error text) RETURNS void
 LANGUAGE plpgsql AS $$

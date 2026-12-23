@@ -145,6 +145,7 @@ preguntas.
 | `id` | `uuid` PK | |
 | `enunciado` | `text` NOT NULL | |
 | `opciones` | `jsonb` NOT NULL | `[{texto: text, correcta: boolean}, ...]`. Los tests importados desde el formato viejo tienen la convención "primera = correcta"; se detecta en `importar_test_normalizado`. |
+| `formato` | `text` NOT NULL DEFAULT `'opciones'` | `opciones`, `tarjeta` (respuesta única que se destapa) o `hueco` (enunciado con 1-3 `____`; una respuesta por hueco, con `alternativas` opcionales). Desde 2026-12-23. |
 | `explicacion` | `text` | Justificación mostrada tras responder. |
 | `etiquetas` | `text[]` DEFAULT `{}` | Tags libres. El auto-tagger las añade; nunca sobrescribe. |
 | `etiquetas_manuales` | `text[]` DEFAULT `{}` | Tags que un usuario ha añadido a mano. Cuentan como doble voto en el kNN del auto-tagger. Subconjunto de `etiquetas`. |
@@ -248,6 +249,7 @@ RLS: cada usuario solo ve/edita sus intentos; admin ve todos.
 | `pregunta_id` | `uuid` FK → preguntas | ON DELETE CASCADE. |
 | `opcion_elegida` | `text` NOT NULL | Se guarda el TEXTO de la opción, no un índice, para sobrevivir a reordenaciones. |
 | `correcta` | `boolean` NOT NULL | |
+| `parcial` | `boolean` NOT NULL DEFAULT false | «A medias» en tarjetas y huecos (con `correcta = false`). Desde 2026-12-23. |
 | `respondida_en` | `timestamptz` DEFAULT now() | Se compara con `preguntas.actualizado_en` para invalidar respuestas tras una edición. |
 
 RLS: propagada desde `intentos` (solo tuyas o admin).
@@ -545,6 +547,13 @@ Auxiliares invisibles al cliente pero clave para el resto del sistema.
   preguntas; útil tras cambiar de modelo. Requiere `etiqueta.gestionar`.
 
 ### 4.10 Repasos (Leitner)
+
+- **`registrar_respuesta(intento, pregunta, texto, correcta, adelantada, parcial)`**:
+  con `p_parcial = true` («a medias», solo en tarjetas y huecos) la caja
+  de repaso no cambia (una pregunta nueva entra en la caja 1), `ultima_en`
+  pasa a ser ahora y no se toca el marcador de fallo. Las respuestas a
+  tarjetas y huecos no pasan por la gamificación, y `finalizar_intento` y
+  las estadísticas solo cuentan preguntas de opciones (desde 2026-12-23).
 
 - **`ritmo_repaso_usuario(usuario_id) → text`** — lee de
   `preferencias_usuario`, fallback a `'normal'`.
