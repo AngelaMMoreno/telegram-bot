@@ -652,28 +652,31 @@ async function loadTests() {
       listWrap.innerHTML = "<p class='muted'>Cargando…</p>";
     }
   }, 250);
-  // ensureEtiquetasCache alimenta el editor/quiz con TODAS las etiquetas.
-  await ensureEtiquetasCache();
+  // ensureEtiquetasCache alimenta el editor/quiz con TODAS las etiquetas;
+  // la lista no lo necesita, así que no lo espera.
+  ensureEtiquetasCache().catch(() => {});
   // Para el filtro del listado, sólo mostramos las etiquetas presentes
   // en tests de la oposición seleccionada. Así si el usuario no tiene
   // ningún test con "java" en su oposición, tampoco puede filtrar por
   // "java". Con oposición = null (Todas) se muestran todas.
-  const etsTests = await rpc("listar_etiquetas", {
+  // Se pide a la vez que los tests: los chips se pintan cuando lleguen.
+  rpc("listar_etiquetas", {
     p_oposicion_id: state.currentOposicion || null,
-  });
-  if (requestId !== state._testsRequestId) {
-    clearTimeout(placeholderTimer);
-    return;
-  }
-  const etsList = Array.isArray(etsTests) ? etsTests : [];
-  if (state.filtroEtiquetaTests && !etsList.some(e => e.nombre === state.filtroEtiquetaTests)) {
-    state.filtroEtiquetaTests = null;
-  }
-  renderTagChips("#tests-tag-chips", state.filtroEtiquetaTests, et => {
-    state.filtroEtiquetaTests = et;
-    state.testsPage = 1;
-    loadTests();
-  }, etsList);
+  }).then(etsTests => {
+    if (requestId !== state._testsRequestId) return;
+    const etsList = Array.isArray(etsTests) ? etsTests : [];
+    renderTagChips("#tests-tag-chips", state.filtroEtiquetaTests, et => {
+      state.filtroEtiquetaTests = et;
+      state.testsPage = 1;
+      loadTests();
+    }, etsList);
+    // El filtro elegido no existe en esta oposición: se quita y se recarga sin él.
+    if (state.filtroEtiquetaTests && !etsList.some(e => e.nombre === state.filtroEtiquetaTests)) {
+      state.filtroEtiquetaTests = null;
+      state.testsPage = 1;
+      loadTests();
+    }
+  }).catch(() => {});
   const r = await rpc("listar_tests", {
     p_solo_favoritos:  state.filtroVisTests === "favoritos",
     p_solo_pendientes: state.filtroVisTests === "pendientes",
@@ -839,7 +842,12 @@ on("#tests-orden", "change", e => {
 /* ── Cache de etiquetas y render de chips ── */
 async function ensureEtiquetasCache(force = false) {
   if (!force && state.etiquetasCache.length) return;
-  state.etiquetasCache = await rpc("listar_etiquetas");
+  // Una sola petición aunque la pidan a la vez la lista y el editor.
+  if (!force && state._etiquetasPendiente) return state._etiquetasPendiente;
+  const p = state._etiquetasPendiente = rpc("listar_etiquetas")
+    .then(r => { state.etiquetasCache = r; })
+    .finally(() => { if (state._etiquetasPendiente === p) state._etiquetasPendiente = null; });
+  return p;
 }
 
 function renderTagChips(selector, valorActual, onClick, lista) {

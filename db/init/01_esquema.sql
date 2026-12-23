@@ -164,6 +164,7 @@ CREATE TABLE intentos (
     finalizado_en   timestamptz
 );
 CREATE INDEX intentos_usuario_idx ON intentos (usuario_id);
+CREATE INDEX intentos_usuario_test_idx ON intentos (usuario_id, test_id);
 
 CREATE TABLE respuestas (
     id              bigserial PRIMARY KEY,
@@ -497,14 +498,14 @@ $$;
 -- =============================================================================
 
 -- Usuarios: cada uno se ve a sí mismo; admin ve a todos.
-CREATE POLICY usr_self       ON usuarios FOR SELECT USING (id = jwt_usuario_id() OR es_admin());
-CREATE POLICY usr_admin_all  ON usuarios FOR ALL TO web_user USING (es_admin()) WITH CHECK (es_admin());
+CREATE POLICY usr_self       ON usuarios FOR SELECT USING (id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()));
+CREATE POLICY usr_admin_all  ON usuarios FOR ALL TO web_user USING ((SELECT es_admin())) WITH CHECK ((SELECT es_admin()));
 
 -- Preguntas y tests: lectura libre para autenticados; escritura por permiso.
-CREATE POLICY preg_lectura ON preguntas FOR SELECT USING (jwt_usuario_id() IS NOT NULL);
-CREATE POLICY preg_insert  ON preguntas FOR INSERT WITH CHECK (tiene_permiso('pregunta.crear'));
-CREATE POLICY preg_update  ON preguntas FOR UPDATE USING  (tiene_permiso('pregunta.editar'));
-CREATE POLICY preg_delete  ON preguntas FOR DELETE USING  (tiene_permiso('pregunta.borrar'));
+CREATE POLICY preg_lectura ON preguntas FOR SELECT USING ((SELECT jwt_usuario_id()) IS NOT NULL);
+CREATE POLICY preg_insert  ON preguntas FOR INSERT WITH CHECK ((SELECT tiene_permiso('pregunta.crear')));
+CREATE POLICY preg_update  ON preguntas FOR UPDATE USING  ((SELECT tiene_permiso('pregunta.editar')));
+CREATE POLICY preg_delete  ON preguntas FOR DELETE USING  ((SELECT tiene_permiso('pregunta.borrar')));
 
 -- Un test es visible si:
 --   • está marcado como público, o
@@ -515,100 +516,100 @@ CREATE POLICY preg_delete  ON preguntas FOR DELETE USING  (tiene_permiso('pregun
 CREATE POLICY test_lectura ON tests FOR SELECT
     USING (
         publico
-        OR autor_id = jwt_usuario_id()
-        OR es_admin()
+        OR autor_id = (SELECT jwt_usuario_id())
+        OR (SELECT es_admin())
         OR EXISTS (
             SELECT 1
             FROM   test_oposiciones    tox
             JOIN   usuario_oposiciones uo ON uo.oposicion_id = tox.oposicion_id
             WHERE  tox.test_id   = tests.id
-              AND  uo.usuario_id = jwt_usuario_id()
+              AND  uo.usuario_id = (SELECT jwt_usuario_id())
         )
     );
-CREATE POLICY test_insert  ON tests FOR INSERT WITH CHECK (tiene_permiso('test.crear'));
-CREATE POLICY test_update  ON tests FOR UPDATE USING (tiene_permiso('test.editar') OR autor_id = jwt_usuario_id());
-CREATE POLICY test_delete  ON tests FOR DELETE USING (tiene_permiso('test.borrar') OR autor_id = jwt_usuario_id());
+CREATE POLICY test_insert  ON tests FOR INSERT WITH CHECK ((SELECT tiene_permiso('test.crear')));
+CREATE POLICY test_update  ON tests FOR UPDATE USING ((SELECT tiene_permiso('test.editar')) OR autor_id = (SELECT jwt_usuario_id()));
+CREATE POLICY test_delete  ON tests FOR DELETE USING ((SELECT tiene_permiso('test.borrar')) OR autor_id = (SELECT jwt_usuario_id()));
 
-CREATE POLICY tp_lectura   ON test_preguntas FOR SELECT USING (jwt_usuario_id() IS NOT NULL);
+CREATE POLICY tp_lectura   ON test_preguntas FOR SELECT USING ((SELECT jwt_usuario_id()) IS NOT NULL);
 CREATE POLICY tp_escritura ON test_preguntas FOR ALL
-    USING (tiene_permiso('test.editar')) WITH CHECK (tiene_permiso('test.editar'));
+    USING ((SELECT tiene_permiso('test.editar'))) WITH CHECK ((SELECT tiene_permiso('test.editar')));
 
 CREATE POLICY etiq_lectura   ON catalogo_etiquetas FOR SELECT USING (true);
 CREATE POLICY etiq_escritura ON catalogo_etiquetas FOR ALL
-    USING (tiene_permiso('etiqueta.gestionar'))
-    WITH CHECK (tiene_permiso('etiqueta.gestionar'));
+    USING ((SELECT tiene_permiso('etiqueta.gestionar')))
+    WITH CHECK ((SELECT tiene_permiso('etiqueta.gestionar')));
 
 -- Cada usuario solo ve/edita lo suyo (admin ve todo).
 CREATE POLICY mis_intentos ON intentos
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id() OR es_admin());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()));
 
 CREATE POLICY mis_respuestas ON respuestas
     USING (EXISTS (SELECT 1 FROM intentos i
                    WHERE i.id = respuestas.intento_id
-                     AND (i.usuario_id = jwt_usuario_id() OR es_admin())))
+                     AND (i.usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))))
     WITH CHECK (EXISTS (SELECT 1 FROM intentos i
                         WHERE i.id = respuestas.intento_id
-                          AND i.usuario_id = jwt_usuario_id()));
+                          AND i.usuario_id = (SELECT jwt_usuario_id())));
 
 CREATE POLICY mis_marcadores ON marcadores
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 -- Config: lectura para cualquiera, escritura solo admin.
 CREATE POLICY config_lectura ON config FOR SELECT USING (true);
 CREATE POLICY config_admin   ON config FOR ALL TO web_user
-    USING (es_admin()) WITH CHECK (es_admin());
+    USING ((SELECT es_admin())) WITH CHECK ((SELECT es_admin()));
 
 CREATE POLICY pref_usuario_propio ON preferencias_usuario
     FOR ALL TO web_user
-    USING (usuario_id = jwt_usuario_id())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 CREATE POLICY repasos_propios ON repasos
     FOR ALL TO web_user
-    USING (usuario_id = jwt_usuario_id())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 CREATE POLICY vistas_propias ON ficheros_vistas
     FOR ALL TO web_user
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 -- Catálogos de gamificación: lectura pública para autenticados; escritura admin.
 CREATE POLICY retos_cat_lectura ON retos_catalogo FOR SELECT
-    USING (jwt_usuario_id() IS NOT NULL);
+    USING ((SELECT jwt_usuario_id()) IS NOT NULL);
 CREATE POLICY retos_cat_admin ON retos_catalogo FOR ALL TO web_user
-    USING (es_admin()) WITH CHECK (es_admin());
+    USING ((SELECT es_admin())) WITH CHECK ((SELECT es_admin()));
 
 CREATE POLICY logros_cat_lectura ON logros_catalogo FOR SELECT
-    USING (jwt_usuario_id() IS NOT NULL);
+    USING ((SELECT jwt_usuario_id()) IS NOT NULL);
 CREATE POLICY logros_cat_admin ON logros_catalogo FOR ALL TO web_user
-    USING (es_admin()) WITH CHECK (es_admin());
+    USING ((SELECT es_admin())) WITH CHECK ((SELECT es_admin()));
 
 -- Progreso y estado: cada uno el suyo; admin ve todo.
 CREATE POLICY retos_usr_propios ON retos_usuario
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 CREATE POLICY logros_usr_propios ON logros_usuario
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 CREATE POLICY gamif_propia ON usuario_gamificacion
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 -- Push: el usuario ve/modifica solo sus dispositivos.
 CREATE POLICY push_sus_propias ON push_suscripciones
     FOR ALL TO web_user
-    USING (usuario_id = jwt_usuario_id() OR es_admin())
-    WITH CHECK (usuario_id = jwt_usuario_id());
+    USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()))
+    WITH CHECK (usuario_id = (SELECT jwt_usuario_id()));
 
 -- push_envios queda cerrado a la SPA: solo admin puede leerlo desde el
 -- cliente (útil para debug); el worker usa el rol aprentix con bypass RLS.
 CREATE POLICY push_env_admin ON push_envios FOR ALL TO web_user
-    USING (es_admin()) WITH CHECK (es_admin());
+    USING ((SELECT es_admin())) WITH CHECK ((SELECT es_admin()));
 
 
 -- =============================================================================
@@ -1837,26 +1838,39 @@ $$;
 -- filtros que no van a devolver nada dentro de su oposición actual.
 CREATE OR REPLACE FUNCTION listar_etiquetas(p_oposicion_id uuid DEFAULT NULL) RETURNS jsonb
 LANGUAGE sql STABLE AS $$
+    WITH en_preguntas AS (
+        SELECT e AS nombre, count(*) AS n
+          FROM preguntas p, LATERAL (SELECT DISTINCT unnest(p.etiquetas)) u(e)
+         GROUP BY e
+    ), en_tests AS (
+        SELECT e AS nombre, count(*) AS n
+          FROM tests t, LATERAL (SELECT DISTINCT unnest(t.etiquetas)) u(e)
+         GROUP BY e
+    ), hijas AS (
+        SELECT padre AS nombre, count(*) AS n FROM catalogo_etiquetas WHERE padre IS NOT NULL GROUP BY padre
+    ), de_la_oposicion AS (
+        SELECT DISTINCT unnest(t.etiquetas) AS nombre
+          FROM tests t
+          JOIN test_oposiciones tox ON tox.test_id = t.id
+         WHERE tox.oposicion_id = p_oposicion_id
+    )
     SELECT COALESCE(jsonb_agg(jsonb_build_object(
         'nombre',         c.nombre,
         'descripcion',    c.descripcion,
         'palabras_clave', c.palabras_clave,
         'padre',          c.padre,
-        'num_hijas',      (SELECT count(*) FROM catalogo_etiquetas h WHERE h.padre = c.nombre),
+        'num_hijas',      COALESCE(h.n, 0),
         'creada_en',      c.creado_en,
         'vectorizada',    c.embedding IS NOT NULL,
-        'num_preguntas',  (SELECT count(*) FROM preguntas WHERE c.nombre = ANY(etiquetas)),
-        'num_tests',      (SELECT count(*) FROM tests     WHERE c.nombre = ANY(etiquetas))
+        'num_preguntas',  COALESCE(ep.n, 0),
+        'num_tests',      COALESCE(et.n, 0)
     ) ORDER BY c.nombre), '[]'::jsonb)
     FROM catalogo_etiquetas c
+    LEFT JOIN hijas        h  ON h.nombre  = c.nombre
+    LEFT JOIN en_preguntas ep ON ep.nombre = c.nombre
+    LEFT JOIN en_tests     et ON et.nombre = c.nombre
     WHERE p_oposicion_id IS NULL
-       OR EXISTS (
-              SELECT 1
-                FROM tests t
-                JOIN test_oposiciones tox ON tox.test_id = t.id
-               WHERE tox.oposicion_id = p_oposicion_id
-                 AND c.nombre = ANY(t.etiquetas)
-          );
+       OR c.nombre IN (SELECT nombre FROM de_la_oposicion);
 $$;
 
 CREATE OR REPLACE FUNCTION crear_etiqueta(
@@ -4003,7 +4017,7 @@ CREATE POLICY oposiciones_lectura        ON oposiciones
 
 DROP POLICY IF EXISTS usuario_op_lectura         ON usuario_oposiciones;
 CREATE POLICY usuario_op_lectura         ON usuario_oposiciones
-    FOR SELECT TO web_user USING (usuario_id = jwt_usuario_id() OR es_admin());
+    FOR SELECT TO web_user USING (usuario_id = (SELECT jwt_usuario_id()) OR (SELECT es_admin()));
 
 DROP POLICY IF EXISTS test_oposiciones_lectura   ON test_oposiciones;
 CREATE POLICY test_oposiciones_lectura   ON test_oposiciones

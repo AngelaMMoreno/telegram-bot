@@ -16,3 +16,7 @@ scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < "$MIG" >/dev/null
 echo "migración reaplicada tras el rollback: OK"
 scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < db/migraciones/2026-12-23b_indice_enunciado_hash.sql >/dev/null
 scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 -f db/tests/test_enunciado_largo.sql
+# 2026-12-23c: rendimiento de la lista de tests (con las políticas RLS de producción).
+scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < db/tests/politicas_rls.sql >/dev/null
+for i in 1 2; do scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < db/migraciones/2026-12-23c_rendimiento_listas.sql >/dev/null 2>&1; done
+scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 -f db/tests/test_rendimiento.sql
