@@ -1415,10 +1415,19 @@ on("#btn-borrar-test-y-preguntas", "click", async () => {
 });
 
 /* ── Quiz engine ── */
+// Un supuesto completo se hace en el orden del examen: sus preguntas no se barajan.
+function enOrdenDeExamen(title) {
+  return /^Supuestos · N4 · /.test(title || "");
+}
+
+function ordenarPreguntas(title, questions) {
+  return enOrdenDeExamen(title) ? [...questions] : [...questions].sort(() => Math.random() - 0.5);
+}
+
 async function startQuiz(title, testId, questions, tipo = "quiz", opts = {}) {
   cancelarTimerQuiz();
-  // Baraja preguntas y opciones de cada una
-  const shuffled = [...questions].sort(() => Math.random() - 0.5).map(barajarOpciones);
+  // Baraja preguntas (salvo en un supuesto completo) y opciones de cada una
+  const shuffled = ordenarPreguntas(title, questions).map(barajarOpciones);
 
   // Crea el intento ANTES de mostrar la primera pregunta para no perder
   // respuestas si el usuario va rápido.

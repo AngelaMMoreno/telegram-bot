@@ -11,7 +11,8 @@ const extract = name => {
 const context = {};
 vm.createContext(context);
 for (const fn of ['formatoDe', 'esMemoria', 'normalizarHueco', 'partirHueco',
-                  'comprobarHuecos', 'notaQuiz', 'parsearEditor', 'esEjercicio', 'tituloPregunta']) {
+                  'comprobarHuecos', 'notaQuiz', 'parsearEditor', 'esEjercicio', 'tituloPregunta',
+                  'enOrdenDeExamen', 'ordenarPreguntas']) {
   vm.runInContext(extract(fn), context);
 }
 const c = context;
@@ -80,5 +81,16 @@ assert.equal(c.esEjercicio({ formato: 'opciones', text: '[[ejercicio]]\n# E-R' }
 assert.equal(c.tituloPregunta({ text: '[[ejercicio]]\n# Nivel 1 · E-R licencias\nUn ciudadano…' }), 'Nivel 1 · E-R licencias');
 assert.equal(c.tituloPregunta({ text: '[[ejercicio]]\n\nSin título\nmás' }), 'Sin título');
 assert.equal(c.tituloPregunta({ text: '¿Qué es SLAAC?' }), '¿Qué es SLAAC?');
+
+// Supuestos completos (N4): las preguntas van en el orden del examen; el resto se baraja.
+const qs = [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ id: 'p' + n }));
+assert.equal(c.enOrdenDeExamen('Supuestos · N4 · ODISEA · GSI 2026 · supuesto 1'), true);
+assert.equal(c.enOrdenDeExamen('Supuestos · N3 · Arquitectura'), false);
+assert.equal(c.enOrdenDeExamen(null), false);
+assert.deepEqual(plano(c.ordenarPreguntas('Supuestos · N4 · MiDGT · GSI 2025 · supuesto 2', qs)).map(q => q.id),
+                 qs.map(q => q.id));
+const mezcla = c.ordenarPreguntas('Supuestos · N3 · Arquitectura', qs);
+assert.deepEqual(plano(mezcla).map(q => q.id).sort(), qs.map(q => q.id).sort(), 'barajar no pierde preguntas');
+assert.notEqual(c.ordenarPreguntas('Supuestos · N4 · X', qs), qs, 'devuelve una copia');
 
 console.log('Tarjetas y huecos (utilidades): OK');
