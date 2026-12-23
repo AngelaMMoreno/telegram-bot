@@ -1546,6 +1546,73 @@ function pintarBotonFavQ(activa) {
   btn.textContent = activa ? "⭐" : "☆";
 }
 
+/* ── Preguntas de memoria: tarjetas y huecos ──────────────────────────────
+ * 'tarjeta': se destapa la respuesta (options[0].text) y uno se puntúa.
+ * 'hueco': el enunciado lleva 1-3 marcas "____"; options[i] es la respuesta
+ * del hueco i ({text, alternativas}). Se escribe o se destapa. */
+function formatoDe(q) {
+  return (q && q.formato) || "opciones";
+}
+
+function esMemoria(q) {
+  return formatoDe(q) !== "opciones";
+}
+
+function normalizarHueco(s) {
+  return String(s ?? "").toLowerCase()
+    .normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/\s+/g, " ").trim()
+    .replace(/[.,;:]+$/, "").trim();
+}
+
+function partirHueco(enunciado) {
+  return String(enunciado ?? "").split(/_{4,}/);
+}
+
+function comprobarHuecos(escritos, options) {
+  return options.map((o, i) => {
+    const dado = normalizarHueco(escritos[i]);
+    if (!dado) return false;
+    return [o.text, ...(o.alternativas || [])].some(v => normalizarHueco(v) === dado);
+  });
+}
+
+/* Nota sobre 10 con penalización 1/3, solo con las preguntas de opciones.
+ * 'totalEfectivo' (reanudación) incluye respondidas previas de los dos
+ * tipos; 'memoriaPrevias' son las de memoria entre ellas. */
+function notaQuiz(quiz) {
+  const memoria = quiz.questions.filter(q => (q.formato || "opciones") !== "opciones").length;
+  const total = (quiz.totalEfectivo ?? quiz.questions.length) - memoria - (quiz.memoriaPrevias || 0);
+  const nota = total > 0 ? Math.max(((quiz.correct - quiz.wrong / 3) / total) * 10, 0) : null;
+  return { nota, memoria, sabidas: quiz.sabidas || 0, medias: quiz.medias || 0, noSabidas: quiz.noSabidas || 0 };
+}
+
+/* Textarea del editor → opciones, según el formato de la pregunta.
+ * opciones: una por línea, "*" = correcta. tarjeta: todo es la respuesta.
+ * hueco: una línea por hueco, alternativas separadas por "|". */
+function parsearEditor(formato, texto, enunciado = "") {
+  if (formato === "tarjeta") {
+    const t = texto.trim();
+    return t ? { opciones: [{ texto: t, correcta: true }] } : { error: "Escribe la respuesta de la tarjeta" };
+  }
+  const lineas = texto.split("\n").map(l => l.trim()).filter(l => l.length);
+  if (formato === "hueco") {
+    const huecos = partirHueco(enunciado).length - 1;
+    if (huecos < 1 || huecos > 3) return { error: "El enunciado debe tener entre 1 y 3 huecos ____" };
+    if (lineas.length !== huecos) return { error: `Escribe una línea por hueco (${huecos})` };
+    return { opciones: lineas.map(l => {
+      const [texto, ...alt] = l.split("|").map(x => x.trim()).filter(x => x.length);
+      return alt.length ? { texto, alternativas: alt, correcta: true } : { texto, correcta: true };
+    }) };
+  }
+  const opciones = lineas.map(l => l.startsWith("*")
+    ? { texto: l.slice(1).trim(), correcta: true }
+    : { texto: l, correcta: false });
+  if (opciones.length < 2) return { error: "Necesitas al menos 2 opciones" };
+  if (!opciones.some(o => o.correcta)) return { error: "Marca al menos una opción como correcta con *" };
+  return { opciones };
+}
+
 async function responder(idx, saltada = false) {
   if (state.quiz.answered) return;
   state.quiz.answered = true;
