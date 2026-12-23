@@ -1595,16 +1595,25 @@ function tituloPregunta(q) {
   return (linea || "").replace(/^#+\s*/, "");
 }
 
-// Lo que puede llevar un ejercicio: texto, tablas, código, plegables e imágenes.
-// Nada de formularios, estilos ni ids (no se puede suplantar la interfaz).
+// Lo que puede llevar un ejercicio: texto, tablas, código, plegables, enlaces e imágenes.
+// Lista cerrada (nada de formularios, multimedia, estilos, ids, clases ni data-*).
 const PURIFY_RICO = {
-  USE_PROFILES: { html: true },
-  FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option", "style", "iframe", "object", "embed"],
-  FORBID_ATTR: ["style", "id", "action", "formaction", "srcset"],
+  ALLOWED_TAGS: ["h1", "h2", "h3", "h4", "p", "br", "hr", "strong", "b", "em", "i", "del", "s", "blockquote",
+                 "ul", "ol", "li", "table", "thead", "tbody", "tr", "th", "td", "pre", "code",
+                 "details", "summary", "a", "img", "span"],
+  ALLOWED_ATTR: ["href", "src", "alt", "title", "colspan", "rowspan", "align", "open", "class"],
+  ALLOW_DATA_ATTR: false,
   RETURN_DOM_FRAGMENT: true,
 };
-// Imágenes solo propias (Teoría) o data:image; el resto se quita.
-const IMG_PERMITIDA = /^(data:image\/(svg\+xml|png|jpeg|gif|webp);|https:\/\/aprentix\.es\/|\/)/i;
+
+// Imágenes: solo data:image o este mismo origen (Teoría); se resuelve con el parser del navegador.
+function imagenPermitida(src) {
+  if (/^data:image\/(svg\+xml|png|jpeg|gif|webp);/i.test(src)) return true;
+  try {
+    const u = new URL(src, location.href);
+    return u.origin === location.origin || u.origin === "https://aprentix.es";
+  } catch (_) { return false; }
+}
 
 // Markdown → fragmento DOM saneado (sin la marca). Se retoca el DOM, nunca la cadena ya saneada.
 function renderRico(md) {
@@ -1616,9 +1625,15 @@ function renderRico(md) {
   }
   const frag = DOMPurify.sanitize(marked.parse(limpio, { gfm: true, breaks: false }), PURIFY_RICO);
   frag.querySelectorAll("img").forEach(img => {
-    if (!IMG_PERMITIDA.test(img.getAttribute("src") || "")) img.removeAttribute("src");
+    if (!imagenPermitida(img.getAttribute("src") || "")) img.removeAttribute("src");
     img.setAttribute("loading", "lazy");
   });
+  // «class» solo para el lenguaje de un bloque de código (language-sql…), que usa highlight.js.
+  frag.querySelectorAll("[class]").forEach(el => {
+    const lenguaje = el.tagName === "CODE" && (el.getAttribute("class") || "").match(/^language-[\w-]+$/);
+    if (!lenguaje) el.removeAttribute("class");
+  });
+  frag.querySelectorAll("a[href]").forEach(a => { a.target = "_blank"; a.rel = "noopener noreferrer"; });
   return frag;
 }
 

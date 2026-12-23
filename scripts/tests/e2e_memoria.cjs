@@ -241,7 +241,7 @@ const SVG = 'data:image/svg+xml;base64,' + Buffer.from(
   '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120"><rect x="10" y="10" width="120" height="60" fill="none" stroke="black"/><text x="20" y="45">SOLICITUD</text></svg>').toString('base64');
 const EJERCICIO = { id: 'q-ej', formato: 'tarjeta',
   text: '[[ejercicio]]\n# Nivel 1 · E-R de licencias\n\n<details><summary>Ver escenario</summary>\n\nUn ciudadano presenta **solicitudes**.\n</details>\n\nDibuja el E-R.',
-  options: [{ text: '## Solución\n\n![Diagrama E-R](' + SVG + ')\n\n![Roto](/no/existe.svg)\n\n```sql\nCREATE TABLE solicitud (id INT PRIMARY KEY);\n```\n\n<img src=x onerror="window.__xss=1">\n\n![a <img src=x onerror=window.__xss2=1>](/no/otro.svg)\n\n<form action="https://evil.example"><input name=p><button>Entrar</button></form>',
+  options: [{ text: '## Solución\n\n![Diagrama E-R](' + SVG + ')\n\n![Roto](/no/existe.svg)\n\n```sql\nCREATE TABLE solicitud (id INT PRIMARY KEY);\n```\n\n<img src=x onerror="window.__xss=1">\n\n![a <img src=x onerror=window.__xss2=1>](/no/otro.svg)\n\n<form action="https://evil.example"><input name=p><button>Entrar</button></form>\n\n<img alt="ext1" src="//evil.example/x.png"><img alt="ext2" src="/\\\\evil.example/x.png"><video poster="https://evil.example/p.png"></video>\n\n<div class="modal" data-view="tests">caja</div>',
               isCorrect: true, alternativas: [] }],
   explicacion: 'Errores típicos: olvidar la cardinalidad mínima.' };
 
@@ -252,7 +252,7 @@ async function escenarioEjercicio(browser, opciones, nombre) {
   assert.doesNotMatch(await page.textContent('#quiz-question'), /\[\[ejercicio\]\]/);
   assert.ok(await page.isVisible('#quiz-question details summary'), `${nombre}: escenario plegable`);
   await page.click('button:has-text("Ver solución")');
-  assert.equal(await page.locator('#memoria-respuesta.md-rico img').count(), 4);
+  assert.equal(await page.locator('#memoria-respuesta.md-rico img').count(), 6);
   assert.ok(await page.locator('#memoria-respuesta pre code.hljs').count() >= 1, `${nombre}: código resaltado`);
   assert.equal(await page.evaluate(() => [...document.querySelectorAll('#memoria-respuesta img')].some(i => i.hasAttribute('onerror'))), false);
   assert.equal(await page.evaluate(() => window.__xss), undefined);
@@ -261,6 +261,11 @@ async function escenarioEjercicio(browser, opciones, nombre) {
   assert.equal(await page.locator('#memoria-respuesta form, #memoria-respuesta input, #memoria-respuesta button').count(), 0,
                `${nombre}: sin formularios en el Markdown`);
   assert.ok(await page.evaluate(() => [...document.querySelectorAll('#memoria-respuesta img')].every(i => i.getAttribute('loading') === 'lazy')));
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#memoria-respuesta img[alt^="ext"]')].filter(i => i.hasAttribute('src')).length), 0,
+               `${nombre}: imágenes externas sin src`);
+  assert.equal(await page.locator('#memoria-respuesta video').count(), 0);
+  assert.equal(await page.locator('#memoria-respuesta .modal, #memoria-respuesta [data-view]').count(), 0, `${nombre}: sin class ni data-*`);
+  assert.ok(await page.locator('#memoria-respuesta pre code.hljs').count() >= 1, `${nombre}: el resaltado sigue funcionando`);
   for (const t of ['No me salió', 'A medias', 'Me salió']) assert.ok(await page.isVisible(`.rate-btn:text-is("${t}")`), t);
   if (CAPTURAS) await page.screenshot({ path: path.join(CAPTURAS, `${nombre}-ejercicio.png`), fullPage: true });
   await page.click('#memoria-respuesta img[alt="Diagrama E-R"]');
