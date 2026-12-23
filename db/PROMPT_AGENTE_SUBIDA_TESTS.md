@@ -74,6 +74,10 @@ Array JSON no vacío. Cada pregunta:
 - Formato B: `opciones` es `[{"texto": "...", "correcta": true|false}, ...]`
   con al menos una correcta.
 - Mínimo 2 opciones. No mezcles A y B dentro de la misma pregunta.
+- Preguntas de memoria: con `"formato": "tarjeta"`, `opciones` lleva una sola
+  respuesta. Con `"formato": "hueco"`, el enunciado lleva de 1 a 3 marcas
+  `____` y `opciones` trae una respuesta por marca; cada una puede ser
+  `{"texto", "alternativas": [...]}`. Ver db/API_TESTS_OPOSICION.md.
 - Si el `test.json` ya es un array de preguntas, o un objeto
   `{"titulo", "descripcion", "preguntas": [...]}`, se acepta tal cual. Si
   trae otro esquema (otros nombres de campo, la correcta indicada por

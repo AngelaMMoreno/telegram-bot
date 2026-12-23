@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import time
 from urllib.parse import urlencode
@@ -32,6 +33,12 @@ def inventory(root):
             if not isinstance(q, dict) or not isinstance(q.get('pregunta'), str) or not q['pregunta'].strip():
                 raise ValueError(f'Enunciado inválido: {path}:{n}')
             opts = q.get('opciones')
+            formato = q.get('formato') or 'opciones'
+            if formato in ('tarjeta', 'hueco'):
+                validate_memory(formato, q['pregunta'], opts, f'{path}:{n}')
+                continue
+            if formato != 'opciones':
+                raise ValueError(f'Formato desconocido «{formato}»: {path}:{n}')
             if not isinstance(opts, list) or len(opts) < 2:
                 raise ValueError(f'Opciones inválidas: {path}:{n}')
             strings = all(isinstance(o, str) and o.strip() for o in opts)
@@ -44,6 +51,21 @@ def inventory(root):
     if not items:
         raise ValueError('No hay tests')
     return items
+
+
+def validate_memory(formato, question, opts, where):
+    """Tarjeta: 1 respuesta. Hueco: una respuesta por marca ____ (1-3).
+    Cada respuesta es un texto o {texto, alternativas?}. Igual que _normalizar_respuestas en SQL."""
+    texts = [o if isinstance(o, str) else o.get('texto') if isinstance(o, dict) else None
+             for o in (opts if isinstance(opts, list) else [])]
+    if not texts or not all(isinstance(t, str) and t.strip() for t in texts):
+        raise ValueError(f'Respuesta inválida: {where}')
+    if formato == 'tarjeta' and len(texts) != 1:
+        raise ValueError(f'Una tarjeta lleva exactamente 1 respuesta: {where}')
+    if formato == 'hueco':
+        blanks = len(re.findall(r'_{4,}', question))
+        if not 1 <= blanks <= 3 or blanks != len(texts):
+            raise ValueError(f'Huecos y respuestas no coinciden: {where}')
 
 
 def read_env(path):

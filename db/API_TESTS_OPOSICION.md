@@ -124,6 +124,41 @@ siempre que dentro de una pregunta no se mezclen:
   la migración de 2026-10-10 bastaba el enunciado, y una pregunta
   corregida con el mismo enunciado se quedaba con las opciones viejas.
 
+#### Tarjetas y huecos (`"formato"`, desde 2026-12-23)
+
+Además de las preguntas de opciones (`"formato": "opciones"`, por defecto)
+hay dos formatos para estudiar de memoria:
+
+```json
+[
+  {
+    "pregunta": "T16 · ¿Cuáles son las cinco dimensiones del ENS?",
+    "formato": "tarjeta",
+    "opciones": ["Confidencialidad, integridad, disponibilidad, autenticidad y trazabilidad"]
+  },
+  {
+    "pregunta": "T16 · El ENS lo regula el RD ____ y se audita cada ____ años.",
+    "formato": "hueco",
+    "opciones": [
+      { "texto": "311/2022", "alternativas": ["RD 311/2022"] },
+      "dos"
+    ]
+  }
+]
+```
+
+- **tarjeta**: exactamente 1 respuesta, que se ve al pulsar «Mostrar
+  respuesta». Luego el usuario se puntúa: no la sabía, a medias o la sabía.
+- **hueco**: el enunciado lleva de 1 a 3 marcas `____` (4 o más guiones
+  bajos) y `opciones` trae una respuesta por marca, en orden. Al comprobar
+  no cuentan tildes, mayúsculas ni la puntuación final, y `alternativas`
+  son otras formas que se aceptan.
+- En los dos formatos cada respuesta es un texto o `{"texto", "alternativas"?}`;
+  se guarda como `{"texto", "alternativas"?, "correcta": true}`.
+- «A medias» (`registrar_respuesta(..., p_parcial => true)`) deja la caja de
+  repaso como estaba. Las respuestas de tarjetas y huecos no dan XP ni
+  cuentan en la nota de los tests.
+
 ### Comportamiento
 
 - Todo ocurre en **una transacción**: si el JSON es inválido no se crea

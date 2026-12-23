@@ -9,7 +9,7 @@ IMAGEN=docker.io/pgvector/pgvector:pg16
 case "${1:-}" in
   reset)
     podman rm -f "$NOMBRE" >/dev/null 2>&1 || true
-    podman run -d --name "$NOMBRE" -e POSTGRES_PASSWORD=x -p 55432:5432 "$IMAGEN" >/dev/null
+    podman run -d --name "$NOMBRE" -e POSTGRES_HOST_AUTH_METHOD=trust --network none "$IMAGEN" >/dev/null
     until podman exec "$NOMBRE" pg_isready -q -U postgres; do sleep 1; done
     sleep 1
     podman exec -i "$NOMBRE" psql -q -U postgres -v ON_ERROR_STOP=1 < db/vivo/replica.sql

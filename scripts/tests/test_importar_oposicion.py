@@ -27,6 +27,30 @@ class ImportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inventory(root)
 
+    def _inventory_with(self, questions):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / 'tests').mkdir()
+            (root / 'Tema.md').write_text('# Tema')
+            (root / 'tests/Tema.json').write_text(json.dumps(questions))
+            return inventory(root)
+
+    def test_accepts_flashcards_and_blanks(self):
+        items = self._inventory_with([
+            {'pregunta': 'Di las dimensiones', 'formato': 'tarjeta', 'opciones': ['Cinco']},
+            {'pregunta': 'El RD ____ y ____', 'formato': 'hueco',
+             'opciones': [{'texto': '311/2022', 'alternativas': ['RD 311/2022'], 'correcta': True}, '2']},
+        ])
+        self.assertEqual(len(items[0]['questions']), 2)
+
+    def test_rejects_invalid_flashcards_and_blanks(self):
+        for q in ({'pregunta': 'Di X', 'formato': 'tarjeta', 'opciones': ['a', 'b']},
+                  {'pregunta': 'El RD ____ y ____', 'formato': 'hueco', 'opciones': ['311']},
+                  {'pregunta': 'Sin marcas', 'formato': 'hueco', 'opciones': ['a']},
+                  {'pregunta': 'P', 'formato': 'otro', 'opciones': ['a', 'b']}):
+            with self.assertRaises(ValueError, msg=q):
+                self._inventory_with([q])
+
     def test_ambiguous_write_is_not_retried(self):
         client = object.__new__(Client)
         client.session = Mock()
