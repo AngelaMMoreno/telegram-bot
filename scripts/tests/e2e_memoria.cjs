@@ -37,6 +37,8 @@ const HUECO = { id: 'q-hu', text: 'El ENS lo regula el RD ____ y la auditoría e
 
 // Filas de /preguntas tal como las devuelve PostgREST (select=* trae formato).
 const FILAS = {
+  'q-ej': { id: 'q-ej', enunciado: '[[ejercicio]]\n# Nivel 1 · E-R de licencias\n\nDibuja el E-R.', formato: 'tarjeta',
+            explicacion: null, etiquetas: [], opciones: [{ texto: '## Solución\n\n```sql\nSELECT 1;\n```', correcta: true }] },
   'q-tj': { id: 'q-tj', enunciado: TARJETA.text, formato: 'tarjeta', explicacion: null, etiquetas: [],
             opciones: [{ texto: 'básica\nmedia\nalta', correcta: true }] },
   'q-hu': { id: 'q-hu', enunciado: HUECO.text, formato: 'hueco', explicacion: null, etiquetas: [],
@@ -246,7 +248,7 @@ const EJERCICIO = { id: 'q-ej', formato: 'tarjeta',
   explicacion: 'Errores típicos: olvidar la cardinalidad mínima.' };
 
 async function escenarioEjercicio(browser, opciones, nombre) {
-  const { ctx, page, registradas, errores } = await abrir(browser, opciones);
+  let { ctx, page, registradas, errores, parches } = await abrir(browser, opciones);
   await page.evaluate(q => __t.startQuiz('Supuestos', 'sup', q), [EJERCICIO]);
   assert.equal(await page.textContent('#quiz-question h1'), 'Nivel 1 · E-R de licencias');
   assert.doesNotMatch(await page.textContent('#quiz-question'), /\[\[ejercicio\]\]/);
@@ -280,9 +282,45 @@ async function escenarioEjercicio(browser, opciones, nombre) {
   await page.click('#memoria-respuesta img[alt="Diagrama E-R"]');
   await page.click('#visor .visor-cerrar');
   assert.equal(await page.isVisible('#visor'), false, `${nombre}: ✕ cierra`);
+  // Con el visor abierto, las teclas no pasan a la pregunta siguiente.
   await page.click('.rate-btn:text-is("Me salió")');
   assert.deepEqual([registradas[0].p_correcta, registradas[0].p_texto], [true, 'Destapada']);
+  await page.click('#memoria-respuesta img[alt="Diagrama E-R"]');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press(' ');
+  assert.ok(await page.isVisible('#visor') && await page.isVisible('#memoria-respuesta'), `${nombre}: el visor retiene las teclas`);
+  // Zoom con la rueda (sin Ctrl) y se reinicia al cambiar de modo.
+  const ancho0 = await page.evaluate(() => document.querySelector('#visor-img').getBoundingClientRect().width);
+  await page.dispatchEvent('#visor-img', 'wheel', { deltaY: -100 });
+  const ancho1 = await page.evaluate(() => document.querySelector('#visor-img').getBoundingClientRect().width);
+  assert.ok(ancho1 > ancho0, `${nombre}: la rueda amplía (${ancho0} → ${ancho1})`);
+  await page.click('#visor-img');
+  assert.equal(await page.evaluate(() => document.querySelector('#visor').dataset.zoom), '1', `${nombre}: el zoom se reinicia`);
+  await page.keyboard.press('Escape');
+  // Una imagen sin src (quitada o rota) no abre el visor.
+  await page.evaluate(() => document.querySelector('#memoria-respuesta img[alt="ext1"]').scrollIntoView());
+  await page.click('#memoria-respuesta img[alt="ext1"]', { force: true });
+  assert.equal(await page.isVisible('#visor'), false, `${nombre}: imagen sin src no abre el visor`);
+  // Modo oscuro: el código se lee (fondo claro fijo).
+  await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#memoria-respuesta pre')).backgroundColor), 'rgb(246, 248, 250)');
+  await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
   assert.deepEqual(errores, []);
+  await ctx.close();
+  ({ ctx, page, registradas, errores, parches } = await abrir(browser, opciones, true));
+  await page.evaluate(q => __t.startQuiz('Supuestos', 'sup', q), [EJERCICIO]);
+  await page.click('button:has-text("Ver solución")');
+  await page.click('.rate-btn:text-is("Me salió")');
+  await page.evaluate(() => document.querySelector('#btn-edit-q').click());
+  await page.waitForFunction(() => document.querySelector('#pq-opciones').value.length > 0);
+  await page.evaluate(() => document.querySelector('#form-pregunta').requestSubmit());
+  for (let i = 0; i < 20 && !parches.length; i++) await page.waitForTimeout(100);
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('#quiz-question h1').count(), 1, `${nombre}: tras editar, el enunciado sigue con formato`);
+  assert.ok(await page.locator('#memoria-respuesta pre code').count() >= 1, `${nombre}: tras editar, la solución sigue con código`);
+  // Una pregunta de opciones después de un ejercicio no hereda el estilo.
+  await page.evaluate(q => __t.startQuiz('Mixto', 'x', q), [MC]);
+  assert.equal(await page.locator('#quiz-question.md-rico').count(), 0);
   // Una tarjeta normal sigue siendo texto plano.
   await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [TARJETA]);
   await page.click('button:has-text("Mostrar respuesta")');

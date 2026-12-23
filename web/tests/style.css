@@ -1376,7 +1376,7 @@ ap-modal[data-wide] .modal-card { width: min(720px, 96vw); max-width: none; }
 .md-rico p, .md-rico ul, .md-rico ol { margin: 0.4rem 0; }
 .md-rico table { border-collapse: collapse; margin: 0.5rem 0; font-size: 0.9rem; display: block; overflow-x: auto; }
 .md-rico th, .md-rico td { border: 1px solid var(--border); padding: 0.3rem 0.5rem; }
-.md-rico pre { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem; overflow-x: auto; font-size: 0.85rem; }
+.md-rico pre { background: #f6f8fa; color: #24292e; border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem; overflow-x: auto; font-size: 0.85rem; }
 .md-rico pre code.hljs { background: transparent; padding: 0; }
 .md-rico code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .md-rico details { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.4rem 0.7rem; margin: 0.5rem 0; background: var(--bg-alt); }
@@ -1389,6 +1389,6 @@ ap-modal[data-wide] .modal-card { width: min(720px, 96vw); max-width: none; }
 .visor-abrir { color: #fff; text-decoration: underline; font-size: 0.95rem; }
 .visor-cerrar { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.5); border-radius: 999px; width: 44px; height: 44px; font-size: 1.3rem; cursor: pointer; }
 .visor-lienzo { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; touch-action: pinch-zoom pan-x pan-y; }
-#visor-img { max-width: 96vw; max-height: 86vh; background: #fff; cursor: zoom-in; transform-origin: center; }
-#visor.real .visor-lienzo { align-items: flex-start; justify-content: flex-start; }
+#visor-img { max-width: 96vw; max-height: 86vh; background: #fff; cursor: zoom-in; }
+#visor.real .visor-lienzo { display: block; }
 #visor.real #visor-img { max-width: none; max-height: none; cursor: zoom-out; }

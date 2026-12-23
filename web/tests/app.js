@@ -1243,8 +1243,21 @@ on("#btn-edit-q", "click", () => {
       q.formato = p.formato || q.formato;
       q.options = (p.opciones || []).map(o => ({ text: o.texto, isCorrect: !!o.correcta, alternativas: o.alternativas || [] }));
       // En un hueco el enunciado lleva las cajas: no se pisa con el texto plano.
-      if (formatoDe(q) !== "hueco") $("#quiz-question").textContent = q.text;
-      if (formatoDe(q) === "tarjeta" && $("#memoria-respuesta")) $("#memoria-respuesta").textContent = q.options[0]?.text || "";
+      // Un ejercicio se vuelve a pintar con su Markdown (diagramas, código).
+      const resp = $("#memoria-respuesta");
+      if (esEjercicio(q)) {
+        pintarRico($("#quiz-question"), q.text);
+        if (resp && !resp.classList.contains("hidden")) pintarRico(resp, q.options[0]?.text || "");
+      } else {
+        if (formatoDe(q) !== "hueco") {
+          $("#quiz-question").classList.remove("md-rico");
+          $("#quiz-question").textContent = q.text;
+        }
+        if (formatoDe(q) === "tarjeta" && resp) {
+          resp.classList.remove("md-rico");
+          resp.textContent = q.options[0]?.text || "";
+        }
+      }
       if (q.explicacion) {
         const e = $("#quiz-explanation");
         renderExplanation(e, q.explicacion);
@@ -1458,6 +1471,7 @@ function renderPregunta() {
   const posicion = (state.quiz.respondidasPrevias || 0) + state.qi + 1;
   const total = state.quiz.totalEfectivo || state.quiz.questions.length;
   $("#quiz-progress").textContent = `${posicion} / ${total}`;
+  $("#quiz-question").classList.remove("md-rico");
   $("#quiz-question").textContent = q.text;
   $("#quiz-explanation").classList.add("hidden");
   $("#btn-next").classList.add("hidden");
@@ -1657,45 +1671,60 @@ function abrirVisor(src, alt) {
       </div>
       <div class="visor-lienzo"><img id="visor-img" alt=""></div>`;
     document.body.append(v);
+    // Rueda: amplía (en modo «tamaño real» solo con Ctrl; sin Ctrl desplaza).
+    v.addEventListener("wheel", e => {
+      const img = $("#visor-img");
+      if (e.target !== img || (v.classList.contains("real") && !e.ctrlKey)) return;
+      e.preventDefault();
+      const base = Number(v.dataset.base) || img.getBoundingClientRect().width;
+      const z = Math.min(Math.max(Number(v.dataset.zoom || 1) * (e.deltaY < 0 ? 1.2 : 0.83), 1), 8);
+      v.dataset.base = String(base);
+      v.dataset.zoom = String(z);
+      v.classList.add("real");
+      img.style.width = `${Math.round(base * z)}px`;
+    }, { passive: false });
   }
   $("#visor-img").src = src;
   $("#visor-img").alt = alt || "";
   v.querySelector(".visor-abrir").href = src;
   v.classList.remove("real", "hidden");
   v.dataset.zoom = "1";
-  $("#visor-img").style.transform = "";
+  delete v.dataset.base;
+  $("#visor-img").style.width = "";
 }
 
 function cerrarVisor() {
   $("#visor")?.classList.add("hidden");
 }
 
-on("#quiz-question", "click", e => {
+// Solo imágenes que existen y han cargado (una quitada por el saneado o rota no abre el visor).
+function clicImagenRica(e) {
   const img = e.target.closest(".md-rico img");
-  if (img) abrirVisor(img.currentSrc || img.src, img.alt);
-});
-on("#quiz-options", "click", e => {
-  const img = e.target.closest(".md-rico img");
-  if (img) abrirVisor(img.currentSrc || img.src, img.alt);
-});
+  if (!img || !img.getAttribute("src") || !img.naturalWidth) return;
+  e.preventDefault();
+  abrirVisor(img.currentSrc || img.src, img.alt);
+}
+on("#quiz-question", "click", clicImagenRica);
+on("#quiz-options", "click", clicImagenRica);
 on("#visor", "click", e => {
   if (e.target.closest(".visor-cerrar") || e.target.classList.contains("visor-lienzo")) return cerrarVisor();
-  if (e.target.id === "visor-img") $("#visor").classList.toggle("real");   // ajustado ↔ tamaño real
+  if (e.target.id === "visor-img") {                                        // ajustado ↔ tamaño real
+    const v = $("#visor");
+    v.classList.toggle("real");
+    v.dataset.zoom = "1";
+    delete v.dataset.base;
+    e.target.style.width = "";
+  }
 });
+// Con el visor abierto, el teclado es suyo: Esc cierra y el resto no llega al test de detrás.
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && $("#visor") && !$("#visor").classList.contains("hidden")) {
+  if (!$("#visor") || $("#visor").classList.contains("hidden")) return;
+  if (e.key === "Escape") cerrarVisor();
+  if (e.key === "Escape" || e.key === "Enter" || e.key === " " || /^[0-9]$/.test(e.key)) {
+    e.preventDefault();
     e.stopImmediatePropagation();
-    cerrarVisor();
   }
 }, true);
-document.addEventListener("wheel", e => {
-  const img = e.target.id === "visor-img" ? e.target : null;
-  if (!img || !e.ctrlKey && !$("#visor").classList.contains("real")) return;
-  e.preventDefault();
-  const z = Math.min(Math.max(Number($("#visor").dataset.zoom || 1) * (e.deltaY < 0 ? 1.15 : 0.87), 0.5), 6);
-  $("#visor").dataset.zoom = String(z);
-  img.style.transform = `scale(${z})`;
-}, { passive: false });
 
 function normalizarHueco(s) {
   return String(s ?? "").toLowerCase()
