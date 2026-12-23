@@ -565,6 +565,39 @@
 .option-btn.correct { background: var(--success-light); border-color: var(--success); color: var(--txt); }
 .option-btn.wrong { background: var(--danger-light); border-color: var(--danger); color: var(--txt); }
 .option-btn.disabled { pointer-events: none; opacity: 0.9; }
+
+/* Tarjetas y huecos (preguntas de memoria) */
+.memoria-mostrar { align-self: flex-start; min-height: 48px; padding: 0.7rem 1.4rem; font-weight: 600; }
+.memoria-respuesta {
+  background: var(--bg-alt); border: 1px solid var(--border); border-left: 4px solid var(--pri);
+  padding: 0.95rem 1.1rem; border-radius: var(--radius);
+  white-space: pre-line; line-height: 1.55; word-break: break-word;
+}
+.memoria-acciones, .hueco-fallo { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.rate-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.5rem; }
+.rate-btn { min-height: 50px; font-weight: 600; border: 1px solid var(--border); background: var(--bg-alt); color: var(--txt); }
+.rate-no { border-color: var(--danger); }
+.rate-medias { border-color: var(--accent, #f4d03f); }
+.rate-si { border-color: var(--success); }
+.rate-btn.rate-elegida.rate-no { background: var(--danger-light); }
+.rate-btn.rate-elegida.rate-medias { background: var(--accent-soft); }
+.rate-btn.rate-elegida.rate-si { background: var(--success-light); }
+.rate-btn:disabled { cursor: default; }
+.hueco-input {
+  font: inherit; font-size: 1rem; width: 9.5em; max-width: 100%;
+  padding: 0.15rem 0.4rem; margin: 0 0.15rem;
+  border: none; border-bottom: 2px solid var(--pri); border-radius: 0;
+  background: var(--bg-alt); color: var(--txt);
+}
+.hueco-input:focus { outline: 2px solid var(--pri-soft); }
+.hueco-input.hueco-ok { border-bottom-color: var(--success); background: var(--success-light); }
+.hueco-input.hueco-mal { border-bottom-color: var(--danger); background: var(--danger-light); text-decoration: line-through; }
+.hueco-input.hueco-destapado { border-bottom-color: var(--accent, #f4d03f); }
+.hueco-correcto { font-weight: 700; color: var(--success); }
+@media (max-width: 600px) {
+  .memoria-mostrar, .memoria-acciones .btn, .hueco-fallo .btn { flex: 1 1 100%; align-self: stretch; }
+  .rate-row { grid-template-columns: 1fr; }
+}
 .explanation {
   background: var(--accent-soft);
   border: 1px solid var(--accent);

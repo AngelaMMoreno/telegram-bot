@@ -1,0 +1,176 @@
+// Prueba de extremo a extremo de la pantalla de tarjetas y huecos en el
+// navegador (escritorio y móvil). La API se simula con page.route.
+// Uso: node scripts/tests/e2e_memoria.cjs [carpeta_capturas]
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const { chromium, devices } = require('playwright');
+
+const WEB = path.resolve(__dirname, '../../web');
+const CAPTURAS = process.argv[2] || null;
+const TIPOS = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
+                '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
+
+function servidor() {
+  return http.createServer((req, res) => {
+    let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (p.endsWith('/')) p += 'index.html';
+    p = p.replace(/^\/tests\/shared\//, '/shared/');   // como en el despliegue
+    const f = path.join(WEB, p);
+    if (!f.startsWith(WEB) || !fs.existsSync(f) || fs.statSync(f).isDirectory()) {
+      res.writeHead(404); return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': TIPOS[path.extname(f)] || 'application/octet-stream' });
+    fs.createReadStream(f).pipe(res);
+  });
+}
+
+const MC = { id: 'q-mc', text: '¿Cuántas dimensiones tiene el ENI?', formato: 'opciones',
+  options: [{ text: 'Tres', isCorrect: true }, { text: 'Cinco', isCorrect: false }] };
+const TARJETA = { id: 'q-tj', text: 'T16 · Di las 5 dimensiones de la seguridad del ENS', formato: 'tarjeta',
+  options: [{ text: 'Confidencialidad, integridad, disponibilidad,\nautenticidad y trazabilidad', isCorrect: true, alternativas: [] }],
+  explicacion: 'Categorías: básica, media y alta.' };
+const HUECO = { id: 'q-hu', text: 'El ENS lo regula el RD ____ y la auditoría es cada ____ años.', formato: 'hueco',
+  options: [{ text: '311/2022', isCorrect: true, alternativas: ['RD 311/2022'] },
+            { text: '2', isCorrect: true, alternativas: ['dos'] }] };
+
+async function abrir(browser, opciones) {
+  const ctx = await browser.newContext(opciones);
+  const page = await ctx.newPage();
+  const registradas = [];
+  const errores = [];
+  // Solo errores de la app de tests (teoria/app.js tiene su propio keydown).
+  page.on('pageerror', e => { if (/\/tests\/app\.js/.test(e.stack || '')) errores.push(e.message); });
+  await page.addInitScript(() => {
+    localStorage.setItem('jwt', 'jwt-de-prueba');
+    localStorage.setItem('user', JSON.stringify({ id: 'u1', username: 'carlos', puede_gestionar: false }));
+  });
+  await page.route('**/tests/api/**', async route => {
+    const url = route.request().url();
+    const fn = (url.match(/\/rpc\/([a-z_0-9]+)/) || [])[1];
+    let body = {};
+    if (fn === 'registrar_respuesta') registradas.push(JSON.parse(route.request().postData()));
+    if (fn === 'iniciar_intento') body = { attempt_id: 'att-1' };
+    if (fn === 'mis_favoritas_ids') body = { question_ids: [] };
+    if (fn === 'finalizar_intento') body = { xp: 0 };
+    if (fn === 'listar_etiquetas') body = [];
+    if (!fn) body = [];
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+  // app.js es un IIFE: para la prueba se exponen sus funciones al final.
+  await page.route('**/tests/app.js', async route => {
+    const src = fs.readFileSync(path.join(WEB, 'tests/app.js'), 'utf8').replace(/\}\)\(\);\s*$/,
+      'window.__t = { startQuiz, iniciarQuizDesdeReanudacion, get state() { return state; } };\n})();\n');
+    await route.fulfill({ status: 200, contentType: 'text/javascript', body: src });
+  });
+  await page.goto(`${BASE}/tests/`);
+  await page.waitForFunction(() => window.__t && typeof __t.startQuiz === 'function');
+  return { ctx, page, registradas, errores };
+}
+
+const formatoActual = page => page.evaluate(() => __t.state.quiz.questions[__t.state.qi].formato || 'opciones');
+const siguiente = page => page.click('#btn-next');
+
+async function escenario(browser, opciones, nombre) {
+  // 1) Sesión mixta: opciones + tarjeta (A medias) + hueco escrito bien.
+  let { ctx, page, registradas, errores } = await abrir(browser, opciones);
+  await page.evaluate(q => __t.startQuiz('Memoria · T16', 't16', q), [MC, TARJETA, HUECO]);
+  for (let i = 0; i < 3; i++) {
+    const f = await formatoActual(page);
+    if (f === 'opciones') {
+      assert.equal(await page.isVisible('#quiz-timer'), true, `${nombre}: temporizador en opciones`);
+      await page.click('.option-btn:has-text("Tres")');
+    } else if (f === 'tarjeta') {
+      assert.equal(await page.isVisible('#quiz-timer'), false, `${nombre}: sin temporizador en tarjeta`);
+      assert.equal(await page.isVisible('.rate-btn'), false, `${nombre}: puntuación oculta antes de destapar`);
+      await page.click('button:has-text("Mostrar respuesta")');
+      assert.match(await page.textContent('#memoria-respuesta'), /trazabilidad/);
+      for (const t of ['No la sabía', 'A medias', 'La sabía']) {
+        assert.ok(await page.isVisible(`.rate-btn:text-is("${t}")`), `${nombre}: botón ${t}`);
+      }
+      if (CAPTURAS) await page.screenshot({ path: path.join(CAPTURAS, `${nombre}-tarjeta.png`) });
+      await page.click('.rate-btn:has-text("A medias")');
+    } else {
+      assert.equal(await page.isVisible('#quiz-timer'), false, `${nombre}: sin temporizador en hueco`);
+      const inputs = page.locator('.hueco-input');
+      assert.equal(await inputs.count(), 2);
+      await inputs.nth(0).fill('rd 311/2022');
+      await inputs.nth(1).click();
+      await page.keyboard.type('2');               // un dígito no es un atajo
+      assert.equal(await inputs.nth(1).inputValue(), '2');
+      assert.equal(registradas.filter(r => r.p_pregunta_id === 'q-hu').length, 0);
+      if (CAPTURAS) await page.screenshot({ path: path.join(CAPTURAS, `${nombre}-hueco.png`) });
+      await page.keyboard.press('Enter');           // Enter = Comprobar
+    }
+    await siguiente(page);
+  }
+  await page.waitForSelector('#quiz-summary-stats .summary-hero');
+  const resumen = await page.textContent('#quiz-summary-stats');
+  assert.match(resumen, /Sabidas/); assert.match(resumen, /A medias/); assert.match(resumen, /No sabidas/);
+  assert.match(resumen, /10\.00/, `${nombre}: la nota sale solo de la pregunta de opciones`);
+  if (CAPTURAS) await page.screenshot({ path: path.join(CAPTURAS, `${nombre}-resumen.png`), fullPage: true });
+  const por = id => registradas.find(r => r.p_pregunta_id === id);
+  assert.deepEqual([por('q-mc').p_correcta, por('q-mc').p_parcial ?? false], [true, false]);
+  assert.deepEqual([por('q-tj').p_correcta, por('q-tj').p_parcial, por('q-tj').p_texto], [false, true, 'A medias']);
+  assert.deepEqual([por('q-hu').p_correcta, por('q-hu').p_parcial, por('q-hu').p_texto], [true, false, 'rd 311/2022 | 2']);
+  assert.deepEqual(errores, []);
+  await ctx.close();
+
+  // 2) Hueco mal escrito → «La tenía bien» cuenta como acierto.
+  ({ ctx, page, registradas, errores } = await abrir(browser, opciones));
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [HUECO]);
+  await page.locator('.hueco-input').nth(0).fill('Real Decreto 311/2022');
+  await page.locator('.hueco-input').nth(1).fill('2');
+  await page.click('button:has-text("Comprobar")');
+  assert.match(await page.textContent('#quiz-question'), /311\/2022/);
+  await page.click('button:has-text("La tenía bien")');
+  assert.deepEqual([registradas[0].p_correcta, registradas[0].p_parcial], [true, false]);
+  await ctx.close();
+
+  // 3) Hueco mal escrito → «Seguir» es fallo.
+  ({ ctx, page, registradas, errores } = await abrir(browser, opciones));
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [HUECO]);
+  await page.locator('.hueco-input').nth(0).fill('3/2010');
+  await page.click('button:has-text("Comprobar")');
+  await page.click('button:has-text("Seguir")');
+  assert.deepEqual([registradas[0].p_correcta, registradas[0].p_parcial], [false, false]);
+  await ctx.close();
+
+  // 4) Hueco destapado → se rellenan las respuestas y uno se puntúa.
+  ({ ctx, page, registradas, errores } = await abrir(browser, opciones));
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [HUECO]);
+  await page.click('button:has-text("Destapar")');
+  assert.equal(await page.locator('.hueco-input').nth(0).inputValue(), '311/2022');
+  await page.click('.rate-btn:text-is("La sabía")');
+  assert.deepEqual([registradas[0].p_correcta, registradas[0].p_texto], [true, 'Destapada']);
+  await ctx.close();
+
+  // 5) Reanudación: una tarjeta se sigue viendo como tarjeta.
+  ({ ctx, page, registradas, errores } = await abrir(browser, opciones));
+  await page.evaluate(q => __t.iniciarQuizDesdeReanudacion({
+    attempt_id: 'att-2', nombre: 'Memoria', quiz_id: 't16', attempt_type: 'quiz',
+    correct: 1, wrong: 0, memoria_previas: 1, total_efectivo: 3, questions: q }), [TARJETA]);
+  assert.ok(await page.isVisible('button:has-text("Mostrar respuesta")'), `${nombre}: reanudar tarjeta`);
+  assert.equal(await page.locator('.option-btn').count(), 0);
+  await page.keyboard.press(' ');                 // Espacio destapa
+  await page.keyboard.press('3');                 // 3 = La sabía
+  assert.deepEqual([registradas[0].p_correcta, registradas[0].p_parcial], [true, false]);
+  assert.deepEqual(errores, []);
+  await ctx.close();
+}
+
+let BASE;
+(async () => {
+  const srv = servidor().listen(0);
+  BASE = `http://127.0.0.1:${srv.address().port}`;
+  const browser = await chromium.launch();
+  try {
+    await escenario(browser, { viewport: { width: 1280, height: 800 } }, 'escritorio');
+    await escenario(browser, devices['iPhone 13'], 'movil');
+    console.log('Tarjetas y huecos en el navegador (escritorio y móvil): OK');
+  } finally {
+    await browser.close();
+    srv.close();
+  }
+})().catch(e => { console.error(e); process.exit(1); });

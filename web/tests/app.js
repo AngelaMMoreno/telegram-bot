@@ -1056,7 +1056,8 @@ on("#td-tag-add", "keydown", async e => {
 */
 async function abrirEditorPregunta(q, opciones = {}) {
   const text   = q.text   ?? q.enunciado ?? "";
-  const optsIn = q.options ?? (q.opciones || []).map(o => ({ text: o.texto, isCorrect: !!o.correcta }));
+  const optsIn = q.options ?? (q.opciones || []).map(o => ({ text: o.texto, isCorrect: !!o.correcta, alternativas: o.alternativas }));
+  const formato = formatoDe(q);
   const expl   = q.explicacion ?? "";
   const tags   = q.etiquetas ?? [];
 
@@ -1064,11 +1065,17 @@ async function abrirEditorPregunta(q, opciones = {}) {
     id: q.id,
     refrescar: opciones.refrescar || null,
     etiquetas: [...tags],
+    formato,
   };
   $("#pq-enunciado").value = text;
-  $("#pq-opciones").value  = optsIn
-    .map(o => (o.isCorrect ? "*" : "") + o.text)
-    .join("\n");
+  // Tarjeta: la respuesta entera. Hueco: una línea por hueco, "a | b".
+  $("#pq-opciones").value  = formato === "tarjeta" ? (optsIn[0]?.text || "")
+    : formato === "hueco" ? optsIn.map(o => [o.text, ...(o.alternativas || [])].join(" | ")).join("\n")
+    : optsIn.map(o => (o.isCorrect ? "*" : "") + o.text).join("\n");
+  $("#pq-opciones-label").innerHTML = {
+    tarjeta: `Respuesta <small class="muted">(lo que se muestra al destapar)</small>`,
+    hueco:   `Huecos <small class="muted">(una línea por hueco <code>____</code>; otras formas válidas separadas por <code>|</code>)</small>`,
+  }[formato] || `Opciones <small class="muted">(una por línea; pon <code>*</code> al principio de la correcta)</small>`;
   $("#pq-explicacion").value = expl || "";
   $("#pq-tag-add").value = "";
 
@@ -1147,14 +1154,11 @@ on("#modal-pregunta", "ap-close", () => { state.editingQ = null; });
 on("#form-pregunta", "submit", async e => {
   e.preventDefault();
   if (!state.editingQ) return;
-  // Parsea las opciones: cada línea es una opción; "*" al principio = correcta.
-  const opciones = $("#pq-opciones").value.split("\n")
-    .map(l => l.trim()).filter(l => l.length)
-    .map(l => l.startsWith("*")
-      ? { texto: l.slice(1).trim(), correcta: true }
-      : { texto: l, correcta: false });
-  if (opciones.length < 2) return toast("Necesitas al menos 2 opciones");
-  if (!opciones.some(o => o.correcta)) return toast("Marca al menos una opción como correcta con *");
+  // Parsea las opciones según el formato (opciones: "*" = correcta).
+  const parsed = parsearEditor(state.editingQ.formato || "opciones",
+                               $("#pq-opciones").value, $("#pq-enunciado").value);
+  if (parsed.error) return toast(parsed.error);
+  const opciones = parsed.opciones;
 
   const etiquetas = state.editingQ.etiquetas || [];
 
@@ -1308,14 +1312,17 @@ function mostrarDialogoReanudar(att) {
   });
 }
 
+// En tarjetas y huecos el orden de 'options' importa (un hueco por elemento).
+function barajarOpciones(q) {
+  const opts = (q.options || []).map((o, i) => ({ ...o, origIdx: i }));
+  if (!esMemoria(q)) opts.sort(() => Math.random() - 0.5);
+  return { ...q, options: opts };
+}
+
 function iniciarQuizDesdeReanudacion(d) {
   cancelarTimerQuiz();
   // Baraja las opciones (no las preguntas: vienen ya en orden original)
-  const shuffled = d.questions.map(q => {
-    const opts = q.options.map((o, i) => ({ ...o, origIdx: i }));
-    opts.sort(() => Math.random() - 0.5);
-    return { ...q, options: opts };
-  });
+  const shuffled = d.questions.map(barajarOpciones);
   const adelantada = d.attempt_type === "repaso_adelantado";
   state.quiz = {
     title:    d.nombre || "Test",
@@ -1325,7 +1332,9 @@ function iniciarQuizDesdeReanudacion(d) {
     correct:  d.correct || 0,
     wrong:    d.wrong   || 0,
     blank:    0,
-    respondidasPrevias: (d.correct || 0) + (d.wrong || 0),
+    sabidas: 0, medias: 0, noSabidas: 0,
+    memoriaPrevias: d.memoria_previas || 0,
+    respondidasPrevias: (d.correct || 0) + (d.wrong || 0) + (d.memoria_previas || 0),
     answered: false,
     intentoId: d.attempt_id,
     tiempoPorPregunta: getTiempo(),
@@ -1384,11 +1393,7 @@ on("#btn-borrar-test-y-preguntas", "click", async () => {
 async function startQuiz(title, testId, questions, tipo = "quiz", opts = {}) {
   cancelarTimerQuiz();
   // Baraja preguntas y opciones de cada una
-  const shuffled = [...questions].sort(() => Math.random() - 0.5).map(q => {
-    const opts = q.options.map((o, i) => ({ ...o, origIdx: i }));
-    opts.sort(() => Math.random() - 0.5);
-    return { ...q, options: opts };
-  });
+  const shuffled = [...questions].sort(() => Math.random() - 0.5).map(barajarOpciones);
 
   // Crea el intento ANTES de mostrar la primera pregunta para no perder
   // respuestas si el usuario va rápido.
@@ -1410,6 +1415,7 @@ async function startQuiz(title, testId, questions, tipo = "quiz", opts = {}) {
     title, testId, tipo,
     questions: shuffled,
     correct: 0, wrong: 0, blank: 0,
+    sabidas: 0, medias: 0, noSabidas: 0,
     respondidasPrevias: 0,
     totalEfectivo: shuffled.length,
     answered: false,
@@ -1454,13 +1460,24 @@ function renderPregunta() {
   $("#btn-edit-q").classList.add("hidden");
   $("#btn-skip").classList.remove("hidden");
   $("#quiz-tags-inline").classList.add("hidden");
-  $("#quiz-options").innerHTML = q.options.map((o, i) => `
-    <button class="option-btn" data-i="${i}">${esc(o.text)}</button>
-  `).join("");
+  $("#quiz-timer").classList.toggle("hidden", esMemoria(q));
 
   // Refresca el estado visual del botón ⭐ para esta pregunta.
   const esFav = !!(state.quiz.favoritas && state.quiz.favoritas.has(q.id));
   pintarBotonFavQ(esFav);
+
+  if (esMemoria(q)) {
+    $("#btn-skip").classList.add("hidden");
+    state.quiz.revelada = false;
+    renderMemoria(q);
+    cancelarTimerQuiz();
+    quizPausado = false;
+    pintarTimerQuiz();
+    return;
+  }
+  $("#quiz-options").innerHTML = q.options.map((o, i) => `
+    <button class="option-btn" data-i="${i}">${esc(o.text)}</button>
+  `).join("");
 
   // Temporizador configurable.  El id vive en una variable de módulo
   // (no en state.quiz) para evitar timers huérfanos cuando se reasigna
@@ -1496,11 +1513,13 @@ function pintarTimerQuiz() {
   btn.title = txt;
   btn.setAttribute("aria-label", txt);
   btn.setAttribute("aria-pressed", quizPausado ? "true" : "false");
-  btn.classList.toggle("hidden", !!state.quiz?.answered);
+  const q = state.quiz?.questions?.[state.qi];
+  btn.classList.toggle("hidden", !!state.quiz?.answered || esMemoria(q));
   $("#quiz-timer").classList.toggle("paused", quizPausado);
 }
 function alternarPausaQuiz() {
   if (!state.quiz || state.quiz.answered) return;
+  if (esMemoria(state.quiz.questions[state.qi])) return;
   quizPausado = !quizPausado;
   if (quizPausado) cancelarTimerQuiz();
   else arrancarTimerQuiz();
@@ -1613,6 +1632,134 @@ function parsearEditor(formato, texto, enunciado = "") {
   return { opciones };
 }
 
+const BOTONES_PUNTUAR = `
+  <div class="rate-row hidden">
+    <button type="button" class="btn rate-btn rate-no" data-r="no">No la sabía</button>
+    <button type="button" class="btn rate-btn rate-medias" data-r="medias">A medias</button>
+    <button type="button" class="btn rate-btn rate-si" data-r="si">La sabía</button>
+  </div>`;
+
+function renderMemoria(q) {
+  if (formatoDe(q) === "tarjeta") {
+    $("#quiz-question").textContent = q.text;
+    $("#quiz-options").innerHTML = `
+      <button type="button" class="btn btn-primary memoria-mostrar">Mostrar respuesta</button>
+      <div id="memoria-respuesta" class="memoria-respuesta hidden"></div>
+      ${BOTONES_PUNTUAR}`;
+    return;
+  }
+  const trozos = partirHueco(q.text);
+  $("#quiz-question").innerHTML = trozos.map((t, i) => esc(t) + (i < trozos.length - 1
+    ? `<input type="text" class="hueco-input" data-h="${i}" aria-label="Hueco ${i + 1}"
+         autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">`
+    : "")).join("");
+  $("#quiz-options").innerHTML = `
+    <div class="memoria-acciones">
+      <button type="button" class="btn btn-primary hueco-comprobar">Comprobar</button>
+      <button type="button" class="btn btn-ghost memoria-mostrar">Destapar</button>
+    </div>
+    <div class="hueco-fallo hidden">
+      <button type="button" class="btn rate-btn rate-si hueco-tenia-bien">La tenía bien</button>
+      <button type="button" class="btn rate-btn rate-no hueco-seguir">Seguir</button>
+    </div>
+    ${BOTONES_PUNTUAR}`;
+}
+
+// Destapa la respuesta (tarjeta) o rellena los huecos, y pide la puntuación.
+function revelarMemoria() {
+  const q = state.quiz.questions[state.qi];
+  if (state.quiz.answered || state.quiz.revelada) return;
+  state.quiz.revelada = true;
+  state.quiz.textoMemoria = "Destapada";
+  if (formatoDe(q) === "tarjeta") {
+    const r = $("#memoria-respuesta");
+    r.textContent = q.options[0]?.text || "";
+    r.classList.remove("hidden");
+  } else {
+    $$(".hueco-input").forEach((inp, i) => {
+      inp.value = q.options[i]?.text || "";
+      inp.readOnly = true;
+      inp.classList.add("hueco-destapado");
+    });
+    $(".memoria-acciones").classList.add("hidden");
+  }
+  $(".memoria-mostrar")?.classList.add("hidden");
+  $(".rate-row").classList.remove("hidden");
+}
+
+function comprobarHuecoActual() {
+  const q = state.quiz.questions[state.qi];
+  if (state.quiz.answered || state.quiz.revelada) return;
+  const inputs = $$(".hueco-input");
+  const escritos = inputs.map(i => i.value);
+  const bien = comprobarHuecos(escritos, q.options);
+  const texto = escritos.map(t => t.trim()).join(" | ");
+  inputs.forEach(i => { i.readOnly = true; });
+  if (bien.every(Boolean)) {
+    inputs.forEach(i => i.classList.add("hueco-ok"));
+    responderMemoria("si", texto);
+    return;
+  }
+  state.quiz.revelada = true;
+  state.quiz.textoMemoria = texto;
+  inputs.forEach((inp, i) => {
+    inp.classList.add(bien[i] ? "hueco-ok" : "hueco-mal");
+    if (!bien[i]) inp.insertAdjacentHTML("afterend",
+      ` <span class="hueco-correcto">${esc(q.options[i]?.text || "")}</span>`);
+  });
+  $(".memoria-acciones").classList.add("hidden");
+  $(".hueco-fallo").classList.remove("hidden");
+}
+
+/* Guarda el resultado de una tarjeta o hueco: 'si' sube la caja de repaso,
+ * 'no' es un fallo y 'medias' deja la caja igual (p_parcial). */
+async function responderMemoria(resultado, texto) {
+  if (state.quiz.answered) return;
+  state.quiz.answered = true;
+  const q = state.quiz.questions[state.qi];
+  const textoSel = texto ?? (resultado === "medias" ? "A medias" : state.quiz.textoMemoria || "Destapada");
+  $$("#quiz-options button").forEach(b => { b.disabled = true; });
+  $$(`.rate-btn[data-r="${resultado}"]`).forEach(b => b.classList.add("rate-elegida"));
+
+  // Claves de contador: el borrado de pregunta en curso las resta igual.
+  q._resultado = { si: "sabidas", medias: "medias", no: "noSabidas" }[resultado];
+  state.quiz[q._resultado]++;
+
+  if (q.explicacion) {
+    const e = $("#quiz-explanation");
+    renderExplanation(e, q.explicacion);
+    e.classList.remove("hidden");
+  }
+  $("#btn-next").classList.remove("hidden");
+  $("#btn-edit-q").classList.remove("hidden");
+  renderQuizTagsInline(q);
+
+  if (state.quiz.intentoId) {
+    try {
+      const res = await rpc("registrar_respuesta", {
+        p_intento_id:  state.quiz.intentoId,
+        p_pregunta_id: q.id,
+        p_texto:       textoSel,
+        p_correcta:    resultado === "si",
+        p_adelantada:  !!state.quiz.adelantada,
+        p_parcial:     resultado === "medias",
+      });
+      notificarDesdeRPC(res);
+    } catch (_) {}
+  }
+}
+
+on("#quiz-options", "click", e => {
+  if (!state.quiz || state.quiz.answered) return;
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.classList.contains("memoria-mostrar")) revelarMemoria();
+  else if (b.classList.contains("hueco-comprobar")) comprobarHuecoActual();
+  else if (b.classList.contains("hueco-tenia-bien")) responderMemoria("si", state.quiz.textoMemoria);
+  else if (b.classList.contains("hueco-seguir")) responderMemoria("no", state.quiz.textoMemoria);
+  else if (b.dataset.r) responderMemoria(b.dataset.r);
+});
+
 async function responder(idx, saltada = false) {
   if (state.quiz.answered) return;
   state.quiz.answered = true;
@@ -1676,12 +1823,13 @@ async function finalizarQuiz() {
   // 'totalEfectivo' = respondidas previas + pendientes (sin contar las
   // preguntas borradas, que no afectan).  En quiz nuevo coincide con la
   // longitud de questions.
-  const total = state.quiz.totalEfectivo ?? state.quiz.questions.length;
-  const nota = total ? Math.max(((state.quiz.correct - state.quiz.wrong/3) / total) * 10, 0) : 0;
+  // Solo cuentan las preguntas de opciones; las de memoria van aparte.
+  const memoria = notaQuiz(state.quiz);
+  const nota = memoria.nota;
   const respondidas = state.quiz.correct + state.quiz.wrong + state.quiz.blank;
   const pctAcierto = respondidas ? Math.round(100 * state.quiz.correct / respondidas) : 0;
   const logrosGanados = state.quiz.logrosGanados || [];
-  renderQuizSummary({ nota, respondidas, pctAcierto, logrosGanados, resFin, quiz: state.quiz });
+  renderQuizSummary({ nota, respondidas, pctAcierto, logrosGanados, resFin, quiz: state.quiz, memoria });
   state.quiz = null;
   // Las estadísticas por test cachean mi_progreso_detallado; al terminar
   // un intento, invalidamos para reflejar la última nota inmediatamente.
@@ -1693,10 +1841,21 @@ async function finalizarQuiz() {
  * (medalla + barra), fila de stats (aciertos/fallos/blanco), lista de bonos
  * conseguidos línea a línea y desglose de XP del test. Si finalizar_intento
  * no ha devuelto XP (BBDD antigua) se ocultan esas secciones. */
-function renderQuizSummary({ nota, respondidas, pctAcierto, logrosGanados, resFin, quiz }) {
+function renderQuizSummary({ nota, respondidas, pctAcierto, logrosGanados, resFin, quiz, memoria }) {
   const cont = $("#quiz-summary-stats");
-  const notaStr = nota.toFixed(2);
-  const notaClass = nota >= 8 ? "sobresa" : nota >= 6 ? "aprob" : nota >= 4 ? "just" : "susp";
+  // Sesión solo de tarjetas/huecos: sin nota; el "medallón" muestra sabidas.
+  const soloMemoria = nota == null;
+  const mem = memoria || { sabidas: 0, medias: 0, noSabidas: 0 };
+  const puntuadas = mem.sabidas + mem.medias + mem.noSabidas;
+  if (soloMemoria) {
+    respondidas = puntuadas;
+    pctAcierto = puntuadas ? Math.round(100 * mem.sabidas / puntuadas) : 0;
+  }
+  const notaStr = soloMemoria ? String(mem.sabidas) : nota.toFixed(2);
+  const notaRef = soloMemoria ? `/ ${puntuadas}` : "/ 10";
+  const notaClass = soloMemoria
+    ? (pctAcierto >= 80 ? "sobresa" : pctAcierto >= 60 ? "aprob" : pctAcierto >= 40 ? "just" : "susp")
+    : (nota >= 8 ? "sobresa" : nota >= 6 ? "aprob" : nota >= 4 ? "just" : "susp");
   const titulo = quiz && quiz.title ? esc(quiz.title) : "Test";
 
   const xp      = Number(resFin && resFin.xp)      || 0;
@@ -1750,18 +1909,20 @@ function renderQuizSummary({ nota, respondidas, pctAcierto, logrosGanados, resFi
     <div class="summary-hero">
       <div class="summary-hero-medal ${notaClass}" aria-hidden="true">
         <span class="summary-hero-nota">${notaStr}</span>
-        <span class="summary-hero-nota-l">/ 10</span>
+        <span class="summary-hero-nota-l">${notaRef}</span>
       </div>
       <div class="summary-hero-info">
         <div class="summary-hero-title">${titulo}</div>
-        <div class="summary-hero-sub">${pctAcierto}% de acierto sobre ${respondidas} respondida${respondidas === 1 ? "" : "s"}</div>
+        <div class="summary-hero-sub">${soloMemoria
+          ? `${pctAcierto}% sabidas de ${respondidas} puntuada${respondidas === 1 ? "" : "s"}`
+          : `${pctAcierto}% de acierto sobre ${respondidas} respondida${respondidas === 1 ? "" : "s"}`}</div>
         <div class="summary-hero-bar" role="progressbar" aria-valuenow="${pctAcierto}" aria-valuemin="0" aria-valuemax="100">
           <span style="width:${pctAcierto}%"></span>
         </div>
       </div>
     </div>
 
-    <div class="summary-stats">
+    ${soloMemoria ? "" : `<div class="summary-stats">
       <div class="stat-mini stat-hit">
         <span class="stat-mini-ico" aria-hidden="true">✅</span>
         <span class="stat-mini-v">${quiz.correct}</span>
@@ -1777,7 +1938,24 @@ function renderQuizSummary({ nota, respondidas, pctAcierto, logrosGanados, resFi
         <span class="stat-mini-v">${quiz.blank}</span>
         <span class="stat-mini-l">En blanco</span>
       </div>
-    </div>
+    </div>`}
+    ${puntuadas ? `<div class="summary-stats summary-memoria" aria-label="Sabidas · A medias · No sabidas">
+      <div class="stat-mini stat-hit">
+        <span class="stat-mini-ico" aria-hidden="true">🧠</span>
+        <span class="stat-mini-v">${mem.sabidas}</span>
+        <span class="stat-mini-l">Sabidas</span>
+      </div>
+      <div class="stat-mini stat-blank">
+        <span class="stat-mini-ico" aria-hidden="true">🤔</span>
+        <span class="stat-mini-v">${mem.medias}</span>
+        <span class="stat-mini-l">A medias</span>
+      </div>
+      <div class="stat-mini stat-miss">
+        <span class="stat-mini-ico" aria-hidden="true">🙈</span>
+        <span class="stat-mini-v">${mem.noSabidas}</span>
+        <span class="stat-mini-l">No sabidas</span>
+      </div>
+    </div>` : ""}
 
     ${seccionBonos}
     ${seccionXp}
@@ -1788,12 +1966,29 @@ document.addEventListener("keydown", e => {
   if (!state.quiz || $("#view-quiz").classList.contains("active") === false) return;
   // No interferir si el foco está en un input/textarea (modal de edición, etc.)
   const tag = (e.target.tagName || "").toLowerCase();
+  if (e.target.classList?.contains("hueco-input") && e.key === "Enter") {
+    e.preventDefault();
+    if (!state.quiz.answered && !state.quiz.revelada) comprobarHuecoActual();
+    return;
+  }
   if (tag === "input" || tag === "textarea") return;
 
   if (state.quiz.answered) {
     if (e.key === "Enter" || e.key === " " || e.key === "Escape") {
       e.preventDefault();
       $("#btn-next").click();
+    }
+    return;
+  }
+  if (esMemoria(state.quiz.questions[state.qi])) {
+    const k = parseInt(e.key, 10);
+    if (state.quiz.revelada && k >= 1 && k <= 3) {
+      e.preventDefault();
+      responderMemoria(["no", "medias", "si"][k - 1]);
+    } else if (!state.quiz.revelada && (e.key === " " || e.key === "Enter")
+               && formatoDe(state.quiz.questions[state.qi]) === "tarjeta") {
+      e.preventDefault();
+      revelarMemoria();
     }
     return;
   }
