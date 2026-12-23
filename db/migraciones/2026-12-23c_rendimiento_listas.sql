@@ -10,21 +10,28 @@
 --   3. tiene_pendiente/num_intentos buscan intentos por (usuario, test): índice compuesto.
 -- Idempotente: una segunda ejecución no cambia nada.
 BEGIN;
+-- Si alguien usa la app y una tabla está ocupada, mejor fallar y repetir que dejarla esperando.
+SET LOCAL lock_timeout = '5s';
 
 -- ── 1. Políticas RLS ────────────────────────────────────────────────────────
--- En todas las políticas del esquema public, cada llamada a jwt_usuario_id(), es_admin(),
--- jwt_roles() o tiene_permiso('<literal>') que no esté ya envuelta pasa a (SELECT …). Se parte del
--- texto que PostgreSQL guarda de la política, así que el resto de la expresión queda igual.
+-- En todas las políticas del esquema public, cada llamada a jwt_usuario_id(), es_admin() o
+-- tiene_permiso('<literal>') que no esté ya envuelta pasa a (SELECT …). Se parte del texto que
+-- PostgreSQL guarda de la política, así que el resto de la expresión queda igual. jwt_roles() no se
+-- toca: devuelve un array y `= ANY ((SELECT jwt_roles()))` no es válido.
 DO $m$
 DECLARE
     r record;
     v_qual text; v_check text;
-    -- Llamadas sin argumentos de fila; el lookbehind deja en paz las ya envueltas.
-    c_patron constant text := '(?<!SELECT )(jwt_usuario_id\(\)|es_admin\(\)|jwt_roles\(\)|tiene_permiso\(''[^'']*''::text\))';
+    -- Llamadas sin argumentos de fila. Los lookbehind dejan en paz las ya envueltas y los nombres
+    -- que solo terminan igual (otra_es_admin()); un prefijo public. entra en el paréntesis.
+    c_patron constant text := '(?<!SELECT )(?<![[:alnum:]_.])((public\.)?(jwt_usuario_id\(\)|es_admin\(\)|tiene_permiso\(''[^'']*''::text\)))';
 BEGIN
     FOR r IN SELECT * FROM pg_policies WHERE schemaname = 'public' LOOP
         v_qual  := regexp_replace(r.qual,       c_patron, '(SELECT \1)', 'g');
         v_check := regexp_replace(r.with_check, c_patron, '(SELECT \1)', 'g');
+        IF v_qual IS DISTINCT FROM r.qual OR v_check IS DISTINCT FROM r.with_check THEN
+            RAISE NOTICE 'política %.%: funciones envueltas', r.tablename, r.policyname;
+        END IF;
         IF v_qual IS DISTINCT FROM r.qual THEN
             EXECUTE format('ALTER POLICY %I ON %I.%I USING (%s)', r.policyname, r.schemaname, r.tablename, v_qual);
         END IF;

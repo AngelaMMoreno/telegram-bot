@@ -101,12 +101,16 @@ DO $t$ BEGIN
     ASSERT NOT EXISTS (SELECT 1 FROM pg_policies
                         WHERE schemaname = 'public'
                           AND (coalesce(qual, '') || ' ' || coalesce(with_check, ''))
-                              ~ '(?<!SELECT )(jwt_usuario_id\(\)|es_admin\(\)|jwt_roles\(\)|tiene_permiso\()'),
+                              ~ '(?<!SELECT )(?<![[:alnum:]_.])(jwt_usuario_id\(\)|es_admin\(\)|tiene_permiso\()'),
            'quedan llamadas sin envolver: ' || (SELECT string_agg(policyname, ', ') FROM pg_policies
               WHERE (coalesce(qual, '') || ' ' || coalesce(with_check, '')) ~ '(?<!SELECT )(jwt_usuario_id\(\)|es_admin\(\))');
     ASSERT (SELECT qual FROM pg_policies WHERE policyname = 'etiq_escritura') LIKE '%( SELECT tiene_permiso(''etiqueta.gestionar''::text) AS tiene_permiso)%',
            'tiene_permiso envuelto con su argumento';
     ASSERT (SELECT count(*) FROM pg_policies WHERE schemaname = 'public') >= 11, 'las políticas siguen ahí';
+    ASSERT (SELECT qual FROM pg_policies WHERE policyname = 'etiq_borrado_roles') = '(''admin''::text = ANY (jwt_roles()))',
+           '= ANY (jwt_roles()) se queda como estaba';
+    ASSERT (SELECT qual FROM pg_policies WHERE policyname = 'etiq_borrado_parecida') = 'mi_es_admin()',
+           'una función de nombre parecido se queda como estaba';
     ASSERT to_regclass('intentos_usuario_test_idx') IS NOT NULL, 'índice de intentos';
 END $t$;
 \echo 'test_rendimiento.sql: OK'

@@ -51,3 +51,8 @@ CREATE POLICY test_lectura ON tests FOR SELECT
         )
     );
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO web_user;
+-- Uso típico de jwt_roles() (= ANY de un array): la migración no debe envolverlo.
+CREATE POLICY etiq_borrado_roles ON catalogo_etiquetas FOR DELETE USING ('admin' = ANY (jwt_roles()));
+-- Una función cuyo nombre solo termina como es_admin(): tampoco se envuelve.
+CREATE FUNCTION mi_es_admin() RETURNS boolean LANGUAGE sql STABLE AS 'SELECT false';
+CREATE POLICY etiq_borrado_parecida ON catalogo_etiquetas FOR DELETE USING (mi_es_admin());
