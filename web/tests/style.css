@@ -1367,3 +1367,28 @@ ap-modal[data-wide] .modal-card { width: min(720px, 96vw); max-width: none; }
   .summary-stats { grid-template-columns: repeat(3, 1fr); }
   .stat-mini-v { font-size: 1.35rem; }
 }
+
+/* Ejercicios de supuesto: Markdown, código y diagramas */
+.md-rico { line-height: 1.55; word-break: break-word; }
+.md-rico h1 { font-size: 1.2rem; margin: 0 0 0.6rem; }
+.md-rico h2 { font-size: 1.05rem; margin: 1rem 0 0.4rem; }
+.md-rico h3 { font-size: 0.98rem; margin: 0.8rem 0 0.3rem; }
+.md-rico p, .md-rico ul, .md-rico ol { margin: 0.4rem 0; }
+.md-rico table { border-collapse: collapse; margin: 0.5rem 0; font-size: 0.9rem; display: block; overflow-x: auto; }
+.md-rico th, .md-rico td { border: 1px solid var(--border); padding: 0.3rem 0.5rem; }
+.md-rico pre { background: var(--bg-alt); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.7rem; overflow-x: auto; font-size: 0.85rem; }
+.md-rico pre code.hljs { background: transparent; padding: 0; }
+.md-rico code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.md-rico details { border: 1px solid var(--border); border-radius: var(--radius); padding: 0.4rem 0.7rem; margin: 0.5rem 0; background: var(--bg-alt); }
+.md-rico summary { cursor: pointer; font-weight: 600; }
+.md-rico img { display: block; max-width: 100%; height: auto; margin: 0.6rem auto; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); cursor: zoom-in; }
+#memoria-respuesta.md-rico { white-space: normal; }
+#visor { position: fixed; inset: 0; z-index: 9999; background: rgba(0,0,0,0.88); display: flex; flex-direction: column; }
+#visor.hidden { display: none; }
+.visor-barra { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 0.6rem 0.9rem; }
+.visor-abrir { color: #fff; text-decoration: underline; font-size: 0.95rem; }
+.visor-cerrar { background: transparent; color: #fff; border: 1px solid rgba(255,255,255,0.5); border-radius: 999px; width: 44px; height: 44px; font-size: 1.3rem; cursor: pointer; }
+.visor-lienzo { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; touch-action: pinch-zoom pan-x pan-y; }
+#visor-img { max-width: 96vw; max-height: 86vh; background: #fff; cursor: zoom-in; transform-origin: center; }
+#visor.real .visor-lienzo { align-items: flex-start; justify-content: flex-start; }
+#visor.real #visor-img { max-width: none; max-height: none; cursor: zoom-out; }

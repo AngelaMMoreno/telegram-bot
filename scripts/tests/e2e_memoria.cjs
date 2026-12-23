@@ -236,6 +236,50 @@ async function escenario(browser, opciones, nombre) {
   await ctx.close();
 }
 
+// 8) Ejercicio de supuesto: Markdown, diagrama ampliable, código resaltado.
+const SVG = 'data:image/svg+xml;base64,' + Buffer.from(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="120"><rect x="10" y="10" width="120" height="60" fill="none" stroke="black"/><text x="20" y="45">SOLICITUD</text></svg>').toString('base64');
+const EJERCICIO = { id: 'q-ej', formato: 'tarjeta',
+  text: '[[ejercicio]]\n# Nivel 1 · E-R de licencias\n\n<details><summary>Ver escenario</summary>\n\nUn ciudadano presenta **solicitudes**.\n</details>\n\nDibuja el E-R.',
+  options: [{ text: '## Solución\n\n![Diagrama E-R](' + SVG + ')\n\n![Roto](/no/existe.svg)\n\n```sql\nCREATE TABLE solicitud (id INT PRIMARY KEY);\n```\n\n<img src=x onerror="window.__xss=1">',
+              isCorrect: true, alternativas: [] }],
+  explicacion: 'Errores típicos: olvidar la cardinalidad mínima.' };
+
+async function escenarioEjercicio(browser, opciones, nombre) {
+  const { ctx, page, registradas, errores } = await abrir(browser, opciones);
+  await page.evaluate(q => __t.startQuiz('Supuestos', 'sup', q), [EJERCICIO]);
+  assert.equal(await page.textContent('#quiz-question h1'), 'Nivel 1 · E-R de licencias');
+  assert.doesNotMatch(await page.textContent('#quiz-question'), /\[\[ejercicio\]\]/);
+  assert.ok(await page.isVisible('#quiz-question details summary'), `${nombre}: escenario plegable`);
+  await page.click('button:has-text("Ver solución")');
+  assert.equal(await page.locator('#memoria-respuesta.md-rico img').count(), 3);
+  assert.ok(await page.locator('#memoria-respuesta pre code.hljs').count() >= 1, `${nombre}: código resaltado`);
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#memoria-respuesta img')].some(i => i.hasAttribute('onerror'))), false);
+  assert.equal(await page.evaluate(() => window.__xss), undefined);
+  for (const t of ['No me salió', 'A medias', 'Me salió']) assert.ok(await page.isVisible(`.rate-btn:text-is("${t}")`), t);
+  if (CAPTURAS) await page.screenshot({ path: path.join(CAPTURAS, `${nombre}-ejercicio.png`), fullPage: true });
+  await page.click('#memoria-respuesta img[alt="Diagrama E-R"]');
+  assert.ok(await page.isVisible('#visor'), `${nombre}: visor abierto`);
+  assert.equal(await page.getAttribute('#visor-img', 'src'), SVG);
+  assert.equal(await page.getAttribute('#visor a.visor-abrir', 'href'), SVG);
+  if (CAPTURAS) await page.screenshot({ path: path.join(CAPTURAS, `${nombre}-visor.png`) });
+  await page.click('#visor-img');                 // toque: tamaño real
+  assert.ok(await page.locator('#visor.real').count() === 1);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.isVisible('#visor'), false, `${nombre}: Esc cierra`);
+  await page.click('#memoria-respuesta img[alt="Diagrama E-R"]');
+  await page.click('#visor .visor-cerrar');
+  assert.equal(await page.isVisible('#visor'), false, `${nombre}: ✕ cierra`);
+  await page.click('.rate-btn:text-is("Me salió")');
+  assert.deepEqual([registradas[0].p_correcta, registradas[0].p_texto], [true, 'Destapada']);
+  assert.deepEqual(errores, []);
+  // Una tarjeta normal sigue siendo texto plano.
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [TARJETA]);
+  await page.click('button:has-text("Mostrar respuesta")');
+  assert.equal(await page.locator('.md-rico').count(), 0, `${nombre}: tarjeta normal sin Markdown`);
+  await ctx.close();
+}
+
 let BASE;
 (async () => {
   const srv = servidor().listen(0);
@@ -244,6 +288,8 @@ let BASE;
   try {
     await escenario(browser, { viewport: { width: 1280, height: 800 } }, 'escritorio');
     await escenario(browser, devices['iPhone 13'], 'movil');
+    await escenarioEjercicio(browser, { viewport: { width: 1280, height: 800 } }, 'escritorio');
+    await escenarioEjercicio(browser, devices['iPhone 13'], 'movil');
     console.log('Tarjetas y huecos en el navegador (escritorio y móvil): OK');
   } finally {
     await browser.close();

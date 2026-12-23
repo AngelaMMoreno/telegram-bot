@@ -938,7 +938,7 @@ async function loadTestDetail(testId) {
   pintarEtiquetasTest();
   $("#test-detail-questions").innerHTML = d.questions.map(q => `
     <li class="q-row" data-pid="${q.id}">
-      <div class="q-text">${esc(q.text)}</div>
+      <div class="q-text">${esc(tituloPregunta(q))}</div>
       <div class="tags">${(q.etiquetas||[]).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <div class="q-actions gestion">
         <button class="btn btn-ghost btn-sm" data-action="edit-q">✏️ Editar</button>
@@ -1581,6 +1581,88 @@ function esMemoria(q) {
   return formatoDe(q) !== "opciones";
 }
 
+/* Ejercicio de supuesto: una tarjeta cuyo enunciado empieza por [[ejercicio]].
+ * Enunciado y solución se pintan como Markdown saneado (diagramas, código). */
+function esEjercicio(q) {
+  return formatoDe(q) === "tarjeta" && /^\s*\[\[ejercicio\]\]/.test((q && q.text) || "");
+}
+
+// Título para listas: el de un ejercicio (su primera línea, sin «#»); si no, el enunciado.
+function tituloPregunta(q) {
+  const t = (q && q.text) || "";
+  if (!/^\s*\[\[ejercicio\]\]/.test(t)) return t;
+  const linea = t.replace(/^\s*\[\[ejercicio\]\]/, "").split("\n").map(l => l.trim()).find(l => l);
+  return (linea || "").replace(/^#+\s*/, "");
+}
+
+// Markdown → HTML saneado (sin la marca). Las imágenes cargan en diferido.
+function renderRico(md) {
+  const limpio = String(md || "").replace(/^\s*\[\[ejercicio\]\]\s*/, "");
+  const html = window.marked ? marked.parse(limpio, { gfm: true, breaks: false }) : esc(limpio);
+  const seguro = window.DOMPurify ? DOMPurify.sanitize(html) : esc(limpio);
+  return seguro.replace(/<img /g, '<img loading="lazy" ');
+}
+
+function pintarRico(el, md) {
+  el.innerHTML = renderRico(md);
+  el.classList.add("md-rico");
+  if (window.hljs) el.querySelectorAll("pre code").forEach(c => hljs.highlightElement(c));
+}
+
+/* Visor de imágenes: toca un diagrama para verlo a pantalla completa. */
+function abrirVisor(src, alt) {
+  let v = $("#visor");
+  if (!v) {
+    v = document.createElement("div");
+    v.id = "visor";
+    v.setAttribute("role", "dialog");
+    v.innerHTML = `
+      <div class="visor-barra">
+        <a class="visor-abrir" target="_blank" rel="noopener">Abrir en pestaña nueva</a>
+        <button type="button" class="visor-cerrar" aria-label="Cerrar">✕</button>
+      </div>
+      <div class="visor-lienzo"><img id="visor-img" alt=""></div>`;
+    document.body.append(v);
+  }
+  $("#visor-img").src = src;
+  $("#visor-img").alt = alt || "";
+  v.querySelector(".visor-abrir").href = src;
+  v.classList.remove("real", "hidden");
+  v.dataset.zoom = "1";
+  $("#visor-img").style.transform = "";
+}
+
+function cerrarVisor() {
+  $("#visor")?.classList.add("hidden");
+}
+
+on("#quiz-question", "click", e => {
+  const img = e.target.closest(".md-rico img");
+  if (img) abrirVisor(img.currentSrc || img.src, img.alt);
+});
+on("#quiz-options", "click", e => {
+  const img = e.target.closest(".md-rico img");
+  if (img) abrirVisor(img.currentSrc || img.src, img.alt);
+});
+on("#visor", "click", e => {
+  if (e.target.closest(".visor-cerrar") || e.target.classList.contains("visor-lienzo")) return cerrarVisor();
+  if (e.target.id === "visor-img") $("#visor").classList.toggle("real");   // ajustado ↔ tamaño real
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("#visor") && !$("#visor").classList.contains("hidden")) {
+    e.stopImmediatePropagation();
+    cerrarVisor();
+  }
+}, true);
+document.addEventListener("wheel", e => {
+  const img = e.target.id === "visor-img" ? e.target : null;
+  if (!img || !e.ctrlKey && !$("#visor").classList.contains("real")) return;
+  e.preventDefault();
+  const z = Math.min(Math.max(Number($("#visor").dataset.zoom || 1) * (e.deltaY < 0 ? 1.15 : 0.87), 0.5), 6);
+  $("#visor").dataset.zoom = String(z);
+  img.style.transform = `scale(${z})`;
+}, { passive: false });
+
 function normalizarHueco(s) {
   return String(s ?? "").toLowerCase()
     .normalize("NFD").replace(/[̀-ͯ]/g, "")
@@ -1645,14 +1727,20 @@ const BOTONES_PUNTUAR = `
 
 function renderMemoria(q) {
   if (formatoDe(q) === "tarjeta") {
-    $("#quiz-question").textContent = q.text;
+    const ej = esEjercicio(q);
+    if (ej) pintarRico($("#quiz-question"), q.text);
+    else {
+      $("#quiz-question").classList.remove("md-rico");
+      $("#quiz-question").textContent = q.text;
+    }
     $("#quiz-options").innerHTML = `
-      <button type="button" class="btn btn-primary memoria-mostrar">Mostrar respuesta</button>
+      <button type="button" class="btn btn-primary memoria-mostrar">${ej ? "Ver solución" : "Mostrar respuesta"}</button>
       <div id="memoria-respuesta" class="memoria-respuesta hidden"></div>
-      ${BOTONES_PUNTUAR}`;
+      ${ej ? BOTONES_PUNTUAR.replace(">No la sabía<", ">No me salió<").replace(">La sabía<", ">Me salió<") : BOTONES_PUNTUAR}`;
     return;
   }
   const trozos = partirHueco(q.text);
+  $("#quiz-question").classList.remove("md-rico");
   $("#quiz-question").innerHTML = trozos.map((t, i) => esc(t) + (i < trozos.length - 1
     ? `<input type="text" class="hueco-input" data-h="${i}" aria-label="Hueco ${i + 1}"
          autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">`
@@ -1677,7 +1765,8 @@ function revelarMemoria() {
   state.quiz.textoMemoria = "Destapada";
   if (formatoDe(q) === "tarjeta") {
     const r = $("#memoria-respuesta");
-    r.textContent = q.options[0]?.text || "";
+    if (esEjercicio(q)) pintarRico(r, q.options[0]?.text || "");
+    else r.textContent = q.options[0]?.text || "";
     r.classList.remove("hidden");
   } else {
     $$(".hueco-input").forEach((inp, i) => {
@@ -2015,7 +2104,7 @@ async function loadFallos() {
   const d = await rpc("mis_fallos");
   $("#list-fallos").innerHTML = (d.questions || []).map(q => `
     <li class="q-row" data-pid="${q.id}">
-      <div class="q-text">${esc(q.text)}</div>
+      <div class="q-text">${esc(tituloPregunta(q))}</div>
       <div class="q-meta">Fallada ${q.veces_fallada} veces</div>
       <div class="tags">${(q.etiquetas||[]).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <div class="q-actions gestion">
@@ -2049,7 +2138,7 @@ async function loadFavoritas() {
   const d = await rpc("mis_favoritas");
   $("#list-fav").innerHTML = (d.questions || []).map(q => `
     <li class="q-row" data-pid="${q.id}">
-      <div class="q-text">${esc(q.text)}</div>
+      <div class="q-text">${esc(tituloPregunta(q))}</div>
       <div class="tags">${(q.etiquetas||[]).map(t => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <div class="q-actions gestion">
         <button class="btn btn-ghost btn-sm" data-action="edit-q">✏️ Editar</button>
@@ -2101,7 +2190,7 @@ async function runBuscarView(q) {
     });
     $("#buscar-results").innerHTML = r.map(p => `
       <li class="q-row" data-pid="${p.id}">
-        <div class="q-text">${esc(p.enunciado)}</div>
+        <div class="q-text">${esc(tituloPregunta({ text: p.enunciado }))}</div>
         <div class="q-meta">Relevancia: ${Number(p.score).toFixed(2)}</div>
         <div class="q-actions gestion">
           <button class="btn btn-ghost btn-sm" data-action="edit-q">✏️ Editar</button>

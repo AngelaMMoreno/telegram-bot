@@ -44,6 +44,7 @@
   <link rel="stylesheet" href="shared/gamif.css">
   <link rel="stylesheet" href="shared/config.css">
   <link rel="stylesheet" href="shared/auth.css">
+  <link rel="stylesheet" href="shared/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="style.css">
   <!-- Sesión compartida (cookies, JWT, rpc) sin defer: app.js la puede
        usar en su primer tick. -->
@@ -716,6 +717,8 @@
 <div id="logros-notif-stack" class="logros-notif-stack" aria-live="polite" aria-atomic="false"></div>
 
 <!-- App de tests: se auto-monta si estamos en /tests/ (guard interno). -->
+<!-- Ejercicios de supuesto: código resaltado (marked y DOMPurify ya se cargan arriba). -->
+<script src="shared/vendor/highlight/highlight.min.js" defer></script>
 <script src="app.js"></script>
 <!-- App de teoría: se precarga para que el router SPA la pueda montar sin
      ir a la red al pulsar "Teoría". Su guard interno evita registrar

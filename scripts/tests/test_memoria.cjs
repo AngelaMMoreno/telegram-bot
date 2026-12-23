@@ -11,7 +11,7 @@ const extract = name => {
 const context = {};
 vm.createContext(context);
 for (const fn of ['formatoDe', 'esMemoria', 'normalizarHueco', 'partirHueco',
-                  'comprobarHuecos', 'notaQuiz', 'parsearEditor']) {
+                  'comprobarHuecos', 'notaQuiz', 'parsearEditor', 'esEjercicio', 'tituloPregunta']) {
   vm.runInContext(extract(fn), context);
 }
 const c = context;
@@ -72,5 +72,13 @@ assert.deepEqual(plano(c.parsearEditor('hueco', '311/2022 | RD 311/2022', 'El RD
 assert.deepEqual(plano(c.parsearEditor('hueco', 'a\nb', '____ y ____')),
   { opciones: [{ texto: 'a', correcta: true }, { texto: 'b', correcta: true }] });
 assert.ok(c.parsearEditor('hueco', 'a', '____ y ____').error);
+
+// Ejercicios de supuesto: tarjetas marcadas con [[ejercicio]].
+assert.equal(c.esEjercicio({ formato: 'tarjeta', text: '[[ejercicio]]\n# E-R' }), true);
+assert.equal(c.esEjercicio({ formato: 'tarjeta', text: '¿Qué es SLAAC?' }), false);
+assert.equal(c.esEjercicio({ formato: 'opciones', text: '[[ejercicio]]\n# E-R' }), false);
+assert.equal(c.tituloPregunta({ text: '[[ejercicio]]\n# Nivel 1 · E-R licencias\nUn ciudadano…' }), 'Nivel 1 · E-R licencias');
+assert.equal(c.tituloPregunta({ text: '[[ejercicio]]\n\nSin título\nmás' }), 'Sin título');
+assert.equal(c.tituloPregunta({ text: '¿Qué es SLAAC?' }), '¿Qué es SLAAC?');
 
 console.log('Tarjetas y huecos (utilidades): OK');
