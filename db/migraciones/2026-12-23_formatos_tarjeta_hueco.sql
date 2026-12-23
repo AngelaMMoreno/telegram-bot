@@ -504,5 +504,556 @@ BEGIN
           FROM preguntas p WHERE p.id = p_pregunta_id);
 END $function$;
 
+-- ── 4. Lo que recibe la app: formato (y alternativas de los huecos) ─────
+-- Versiones vivas con dos añadidos por pregunta: 'formato' y, en cada
+-- opción, 'alternativas' (formas aceptadas de un hueco; [] si no hay).
+CREATE OR REPLACE FUNCTION public.obtener_preguntas_test(p_test_id uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+AS $function$
+    SELECT jsonb_build_object(
+        'quiz', jsonb_build_object(
+            'id',    t.id,
+            'title', t.titulo
+        ),
+        'questions', COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'id',          p.id,
+                'text',        p.enunciado,
+                'options',     (
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'text', o.opt->>'texto',
+                        'isCorrect', COALESCE((o.opt->>'correcta')::boolean,
+                                              o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                    ) ORDER BY o.idx)
+                    FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+                ),
+                'formato', p.formato,
+                'explicacion', p.explicacion,
+                'etiquetas',   p.etiquetas
+            ) ORDER BY tp.posicion
+        ), '[]'::jsonb)
+    )
+    FROM tests t
+    LEFT JOIN test_preguntas tp ON tp.test_id = t.id
+    LEFT JOIN preguntas p ON p.id = tp.pregunta_id
+    WHERE t.id = p_test_id
+    GROUP BY t.id, t.titulo;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.mis_fallos()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+AS $function$
+    SELECT jsonb_build_object(
+        'questions', COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'id', p.id,
+                'text', p.enunciado,
+                'options', (
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'text', o.opt->>'texto',
+                        'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                    ) ORDER BY o.idx)
+                    FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+                ),
+                'formato', p.formato,
+                'explicacion', p.explicacion,
+                'etiquetas',   p.etiquetas,
+                'veces_fallada', m.contador
+            ) ORDER BY m.actualizado_en DESC
+        ), '[]'::jsonb)
+    )
+    FROM marcadores m
+    JOIN preguntas p ON p.id = m.pregunta_id
+    WHERE m.usuario_id = jwt_usuario_id() AND m.tipo = 'fallo';
+$function$;
+
+CREATE OR REPLACE FUNCTION public.mis_favoritas()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+AS $function$
+    SELECT jsonb_build_object(
+        'questions', COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'id', p.id,
+                'text', p.enunciado,
+                'options', (
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'text', o.opt->>'texto',
+                        'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                    ) ORDER BY o.idx)
+                    FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+                ),
+                'formato', p.formato,
+                'explicacion', p.explicacion,
+                'etiquetas',   p.etiquetas
+            ) ORDER BY m.actualizado_en DESC
+        ), '[]'::jsonb)
+    )
+    FROM marcadores m
+    JOIN preguntas p ON p.id = m.pregunta_id
+    WHERE m.usuario_id = jwt_usuario_id() AND m.tipo = 'favorita';
+$function$;
+
+CREATE OR REPLACE FUNCTION public.mis_favoritas_agrupadas()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+AS $function$
+    SELECT jsonb_build_object(
+        'questions', COALESCE(jsonb_agg(
+            jsonb_build_object(
+                'id', p.id,
+                'text', p.enunciado,
+                'options', (
+                    SELECT jsonb_agg(jsonb_build_object(
+                        'text', o.opt->>'texto',
+                        'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                    ) ORDER BY o.idx)
+                    FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+                ),
+                'formato', p.formato,
+                'explicacion', p.explicacion,
+                'quiz_title',  COALESCE((
+                    SELECT t.titulo FROM test_preguntas tp
+                    JOIN tests t ON t.id = tp.test_id
+                    WHERE tp.pregunta_id = p.id
+                    ORDER BY t.creado_en LIMIT 1
+                ), '(sin test)')
+            ) ORDER BY 1
+        ), '[]'::jsonb)
+    )
+    FROM marcadores m
+    JOIN preguntas p ON p.id = m.pregunta_id
+    WHERE m.usuario_id = jwt_usuario_id() AND m.tipo = 'favorita';
+$function$;
+
+CREATE OR REPLACE FUNCTION public.preguntas_de_tests(p_test_ids uuid[])
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+AS $function$
+    SELECT jsonb_build_object(
+        'questions', COALESCE(jsonb_agg(jsonb_build_object(
+            'id',          p.id,
+            'text',        p.enunciado,
+            'options',     (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'text', o.opt->>'texto',
+                    'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                ) ORDER BY o.idx)
+                FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+            ),
+            'formato', p.formato,
+                'explicacion', p.explicacion,
+            'etiquetas',   p.etiquetas,
+            'quiz_title',  (
+                SELECT t.titulo FROM test_preguntas tp2
+                JOIN tests t ON t.id = tp2.test_id
+                WHERE tp2.pregunta_id = p.id
+                ORDER BY t.creado_en LIMIT 1
+            )
+        )), '[]'::jsonb)
+    )
+    FROM (
+        SELECT DISTINCT tp.pregunta_id FROM test_preguntas tp
+        WHERE tp.test_id = ANY(p_test_ids)
+    ) ids
+    JOIN preguntas p ON p.id = ids.pregunta_id;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.preguntas_repaso_test(p_test_id uuid, p_n integer DEFAULT 20, p_adelantar boolean DEFAULT false)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+AS $function$
+DECLARE
+    v_uid    uuid := jwt_usuario_id();
+    v_ritmo  text := ritmo_repaso_usuario(v_uid);
+    v_titulo text;
+    v_qs     jsonb;
+BEGIN
+    SELECT titulo INTO v_titulo FROM tests WHERE id = p_test_id;
+
+    WITH pool AS (
+        SELECT r.pregunta_id,
+               r.caja,
+               r.ultima_en + intervalo_repaso(r.caja, v_ritmo) AS proximo_repaso
+        FROM repasos r
+        JOIN test_preguntas tp ON tp.pregunta_id = r.pregunta_id
+        WHERE tp.test_id = p_test_id
+          AND r.usuario_id = v_uid
+    ), filtro AS (
+        SELECT * FROM pool
+        WHERE p_adelantar OR proximo_repaso <= now()
+        ORDER BY proximo_repaso ASC
+        LIMIT GREATEST(p_n, 0)
+    )
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+            'id',   p.id,
+            'text', p.enunciado,
+            'options', (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'text',      o.opt->>'texto',
+                    'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                ) ORDER BY o.idx)
+                FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+            ),
+            'formato', p.formato,
+                'explicacion', p.explicacion,
+            'etiquetas',   p.etiquetas,
+            'caja',        filtro.caja
+        ) ORDER BY filtro.proximo_repaso ASC
+    ), '[]'::jsonb)
+    INTO v_qs
+    FROM filtro
+    JOIN preguntas p ON p.id = filtro.pregunta_id;
+
+    RETURN jsonb_build_object(
+        'quiz',       jsonb_build_object('id', p_test_id, 'title', v_titulo),
+        'questions',  v_qs,
+        'adelantada', p_adelantar
+    );
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.preguntas_repaso_global(p_n integer DEFAULT 20, p_adelantar boolean DEFAULT false)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE
+AS $function$
+DECLARE
+    v_uid   uuid := jwt_usuario_id();
+    v_ritmo text := ritmo_repaso_usuario(v_uid);
+    v_qs    jsonb;
+BEGIN
+    WITH pool AS (
+        SELECT r.pregunta_id,
+               r.caja,
+               r.ultima_en + intervalo_repaso(r.caja, v_ritmo) AS proximo_repaso
+        FROM repasos r
+        WHERE r.usuario_id = v_uid
+          AND EXISTS (
+            SELECT 1 FROM test_preguntas tp
+            JOIN intentos i ON i.test_id = tp.test_id
+            WHERE tp.pregunta_id = r.pregunta_id
+              AND i.usuario_id = r.usuario_id
+          )
+    ), filtro AS (
+        SELECT * FROM pool
+        WHERE p_adelantar OR proximo_repaso <= now()
+        ORDER BY proximo_repaso ASC
+        LIMIT GREATEST(p_n, 0)
+    )
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+            'id',   p.id,
+            'text', p.enunciado,
+            'options', (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'text',      o.opt->>'texto',
+                    'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                ) ORDER BY o.idx)
+                FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+            ),
+            'formato', p.formato,
+                'explicacion', p.explicacion,
+            'etiquetas',   p.etiquetas,
+            'caja',        filtro.caja
+        ) ORDER BY filtro.proximo_repaso ASC
+    ), '[]'::jsonb)
+    INTO v_qs
+    FROM filtro
+    JOIN preguntas p ON p.id = filtro.pregunta_id;
+
+    RETURN jsonb_build_object(
+        'questions',  v_qs,
+        'adelantada', p_adelantar
+    );
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.descargar_test(p_test_id uuid)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+AS $function$
+    SELECT jsonb_build_object(
+        'titulo',      t.titulo,
+        'descripcion', t.descripcion,
+        'preguntas',   (
+            SELECT jsonb_agg(jsonb_build_object(
+                'pregunta',    p.enunciado,
+                'opciones',    p.opciones,
+                'formato', p.formato,
+                'explicacion', p.explicacion,
+                'etiquetas',   p.etiquetas
+            ) ORDER BY tp.posicion)
+            FROM test_preguntas tp
+            JOIN preguntas p ON p.id = tp.pregunta_id
+            WHERE tp.test_id = t.id
+        )
+    )
+    FROM tests t WHERE t.id = p_test_id;
+$function$;
+
+CREATE OR REPLACE FUNCTION public.obtener_test(p_test_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+AS $function$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM tests WHERE id = p_test_id) THEN
+        RAISE EXCEPTION 'test_no_encontrado';
+    END IF;
+    IF NOT _puede_ver_test(p_test_id) THEN
+        RAISE EXCEPTION 'no_autorizado';
+    END IF;
+    RETURN (
+        SELECT jsonb_build_object(
+            'id',            t.id,
+            'titulo',        t.titulo,
+            'descripcion',   t.descripcion,
+            'tipo',          t.tipo,
+            'publico',       t.publico,
+            'creado_en',     t.creado_en,
+            'oposiciones',   COALESCE((
+                SELECT jsonb_agg(jsonb_build_object('id', o.id, 'nombre', o.nombre) ORDER BY o.nombre)
+                  FROM test_oposiciones tox JOIN oposiciones o ON o.id = tox.oposicion_id
+                 WHERE tox.test_id = t.id), '[]'::jsonb),
+            'num_preguntas', (SELECT count(*) FROM test_preguntas WHERE test_id = t.id),
+            'preguntas',     COALESCE((
+                SELECT jsonb_agg(jsonb_build_object(
+                    'id',          p.id,
+                    'posicion',    tp.posicion,
+                    'pregunta',    p.enunciado,
+                    'opciones',    p.opciones,
+                    'formato', p.formato,
+                'explicacion', p.explicacion,
+                    'etiquetas',   p.etiquetas,
+                    -- en cuántos tests más está: editarla los cambia todos
+                    'otros_tests', (SELECT count(*) FROM test_preguntas tp2
+                                     WHERE tp2.pregunta_id = p.id AND tp2.test_id <> t.id)
+                ) ORDER BY tp.posicion)
+                  FROM test_preguntas tp JOIN preguntas p ON p.id = tp.pregunta_id
+                 WHERE tp.test_id = t.id), '[]'::jsonb)
+        )
+        FROM tests t WHERE t.id = p_test_id
+    );
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.reanudar_intento(p_intento_id uuid)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_int  intentos;
+    v_pend jsonb;
+    v_corr int;
+    v_wrong int;
+    v_tot_efectivo int;
+    v_mem  int;
+BEGIN
+    SELECT * INTO v_int FROM intentos WHERE id = p_intento_id;
+    IF v_int.id IS NULL OR v_int.usuario_id <> jwt_usuario_id() THEN
+        RAISE EXCEPTION 'intento_invalido';
+    END IF;
+
+    DELETE FROM marcadores m
+    USING respuestas r, preguntas p
+    WHERE r.intento_id = p_intento_id
+      AND p.id = r.pregunta_id
+      AND p.actualizado_en > r.respondida_en
+      AND NOT r.correcta
+      AND m.usuario_id = v_int.usuario_id
+      AND m.tipo = 'fallo'
+      AND m.pregunta_id = r.pregunta_id;
+
+    DELETE FROM respuestas r
+    USING preguntas p
+    WHERE r.intento_id = p_intento_id
+      AND p.id = r.pregunta_id
+      AND p.actualizado_en > r.respondida_en;
+
+    -- Aciertos y fallos solo de preguntas de opciones (cuentan en la nota);
+    -- las de tarjeta/hueco respondidas van en 'memoria_previas'.
+    SELECT
+        count(*) FILTER (WHERE r.correcta AND p.formato = 'opciones'),
+        count(*) FILTER (WHERE NOT r.correcta AND p.formato = 'opciones'),
+        count(*) FILTER (WHERE p.formato <> 'opciones')
+      INTO v_corr, v_wrong, v_mem
+      FROM respuestas r
+      JOIN preguntas p ON p.id = r.pregunta_id
+     WHERE r.intento_id = p_intento_id;
+
+    WITH pendientes AS (
+        SELECT u.qid, u.ord
+        FROM unnest(v_int.question_ids) WITH ORDINALITY AS u(qid, ord)
+        JOIN preguntas p ON p.id = u.qid
+        WHERE u.qid NOT IN (
+            SELECT pregunta_id FROM respuestas WHERE intento_id = p_intento_id
+        )
+        ORDER BY u.ord
+    )
+    SELECT COALESCE(jsonb_agg(
+        jsonb_build_object(
+            'id', p.id,
+            'text', p.enunciado,
+            'options', (
+                SELECT jsonb_agg(jsonb_build_object(
+                    'text', o.opt->>'texto',
+                    'isCorrect', COALESCE((o.opt->>'correcta')::boolean, o.idx = 1),
+                        'alternativas', COALESCE(o.opt->'alternativas', '[]'::jsonb)
+                ) ORDER BY o.idx)
+                FROM jsonb_array_elements(p.opciones) WITH ORDINALITY o(opt, idx)
+            ),
+            'formato', p.formato,
+                'explicacion', p.explicacion,
+            'etiquetas', p.etiquetas
+        ) ORDER BY pe.ord
+    ), '[]'::jsonb)
+    INTO v_pend
+    FROM pendientes pe
+    JOIN preguntas p ON p.id = pe.qid;
+
+    v_tot_efectivo := COALESCE(jsonb_array_length(v_pend), 0) + v_corr + v_wrong + v_mem;
+
+    RETURN jsonb_build_object(
+        'attempt_id',     v_int.id,
+        'attempt_type',   v_int.tipo,
+        'quiz_id',        v_int.test_id,
+        'nombre',         v_int.nombre,
+        'questions',      v_pend,
+        'correct',        v_corr,
+        'wrong',          v_wrong,
+        'respondidas',    v_corr + v_wrong + v_mem,
+        'memoria_previas', v_mem,
+        'total_efectivo', v_tot_efectivo
+    );
+END $function$;
+
+-- ── 5. Selectores: temáticos y simulacros solo con preguntas de opciones ─
+CREATE OR REPLACE FUNCTION public.generar_test_tematico(p_etiqueta text, p_n integer DEFAULT 20)
+ RETURNS uuid
+ LANGUAGE plpgsql
+AS $function$
+DECLARE v_test uuid;
+BEGIN
+    IF jwt_usuario_id() IS NULL THEN RAISE EXCEPTION 'no_autenticado'; END IF;
+
+    INSERT INTO tests(titulo, tipo, autor_id)
+    VALUES ('Etiqueta: ' || p_etiqueta, 'tematico', jwt_usuario_id())
+    RETURNING id INTO v_test;
+
+    INSERT INTO test_preguntas(test_id, pregunta_id, posicion)
+    SELECT v_test, id, row_number() OVER (ORDER BY random())
+    FROM preguntas
+    WHERE p_etiqueta = ANY(etiquetas)
+      AND formato = 'opciones'
+    LIMIT p_n;
+
+    RETURN v_test;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.crear_test_tematico_multi(p_etiquetas text[], p_n integer DEFAULT 20, p_titulo text DEFAULT NULL::text)
+ RETURNS uuid
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_test       uuid;
+    v_titulo     text;
+    v_expandidas text[];
+    v_n_real     int;
+BEGIN
+    IF jwt_usuario_id() IS NULL THEN RAISE EXCEPTION 'no_autenticado'; END IF;
+    IF p_etiquetas IS NULL OR cardinality(p_etiquetas) = 0 THEN
+        RAISE EXCEPTION 'etiquetas_vacias';
+    END IF;
+    IF p_n IS NULL OR p_n < 1 THEN p_n := 20; END IF;
+
+    -- Une la expansión jerárquica de cada etiqueta (incluye descendientes).
+    SELECT COALESCE(array_agg(DISTINCT e), '{}'::text[]) INTO v_expandidas
+      FROM unnest(p_etiquetas) AS t
+           CROSS JOIN LATERAL unnest(etiqueta_y_descendientes(t)) AS e;
+
+    v_titulo := COALESCE(
+        NULLIF(btrim(p_titulo), ''),
+        'Test temático: ' || array_to_string(p_etiquetas, ', ')
+    );
+
+    INSERT INTO tests(titulo, tipo, autor_id)
+    VALUES (v_titulo, 'tematico', jwt_usuario_id())
+    RETURNING id INTO v_test;
+
+    -- Selecciona N preguntas dando prioridad a las menos vistas por el usuario.
+    -- random() rompe los empates dentro de un mismo nivel de "visto".
+    WITH candidatas AS (
+        SELECT p.id,
+               (SELECT count(*) FROM respuestas r
+                  JOIN intentos i ON i.id = r.intento_id
+                 WHERE r.pregunta_id = p.id
+                   AND i.usuario_id = jwt_usuario_id()) AS veces_vista
+          FROM preguntas p
+         WHERE p.etiquetas && v_expandidas
+           AND p.formato = 'opciones'
+    ),
+    elegidas AS (
+        SELECT id, row_number() OVER (ORDER BY veces_vista ASC, random()) AS pos
+          FROM candidatas
+         LIMIT p_n
+    )
+    INSERT INTO test_preguntas(test_id, pregunta_id, posicion)
+    SELECT v_test, id, pos FROM elegidas;
+
+    GET DIAGNOSTICS v_n_real = ROW_COUNT;
+    IF v_n_real = 0 THEN
+        -- Limpia el test vacío y avisa.
+        DELETE FROM tests WHERE id = v_test;
+        RAISE EXCEPTION 'sin_preguntas_para_etiquetas';
+    END IF;
+
+    RETURN v_test;
+END $function$;
+
+CREATE OR REPLACE FUNCTION public.crear_simulacro(p_titulo text, p_test_id uuid, p_nota_corte numeric, p_escala_maxima numeric)
+ RETURNS uuid
+ LANGUAGE plpgsql
+AS $function$
+DECLARE v_id uuid;
+BEGIN
+    IF NOT (tiene_permiso('test.crear') OR es_admin()) THEN
+        RAISE EXCEPTION 'permiso_denegado';
+    END IF;
+    -- Los simulacros puntúan con penalización: no admiten tarjetas ni huecos.
+    IF EXISTS (SELECT 1 FROM test_preguntas tp JOIN preguntas p ON p.id = tp.pregunta_id
+                WHERE tp.test_id = p_test_id AND p.formato <> 'opciones') THEN
+        RAISE EXCEPTION 'test_no_apto_simulacro'
+            USING HINT = 'Un simulacro solo puede tener preguntas de opciones.';
+    END IF;
+    -- Marca el test indicado como simulacro y guarda nota_corte/escala_maxima.
+    UPDATE tests
+       SET tipo = 'simulacro',
+           titulo = COALESCE(NULLIF(p_titulo,''), titulo),
+           nota_corte = p_nota_corte,
+           escala_maxima = p_escala_maxima
+     WHERE id = p_test_id
+     RETURNING id INTO v_id;
+    IF v_id IS NULL THEN
+        RAISE EXCEPTION 'test_no_encontrado';
+    END IF;
+    RETURN v_id;
+END $function$;
+
+
 COMMIT;
 NOTIFY pgrst, 'reload schema';

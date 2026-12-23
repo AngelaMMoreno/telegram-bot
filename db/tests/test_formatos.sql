@@ -94,4 +94,66 @@ SELECT pg_temp.espera_error($$SELECT editar_pregunta((SELECT id FROM preguntas W
 SELECT pg_temp.espera_error($$SELECT editar_pregunta((SELECT id FROM preguntas WHERE enunciado = 'Brechas en ____ horas'),
     'Brechas en ____ horas a la ____', NULL, NULL, NULL)$$, 'pregunta_invalida');
 
+
+-- ── Lo que recibe la app: formato y alternativas en cada pregunta ────────
+DO $t$
+DECLARE
+    v_t uuid := _test_de_oposicion_por_titulo('00000000-0000-0000-0000-0000000000b1', 'Memoria sync');
+    v_tj uuid; v_hu uuid; v_mc uuid; v_int uuid; j jsonb; v_mega uuid; v_tem uuid;
+BEGIN
+    SELECT id INTO v_tj FROM preguntas WHERE enunciado = 'T15 · Di los principios';
+    SELECT id INTO v_hu FROM preguntas WHERE enunciado = 'Brechas en ____ horas';
+    SELECT id INTO v_mc FROM preguntas WHERE enunciado = 'Sin formato';
+    UPDATE preguntas SET opciones = '[{"texto": "72", "alternativas": ["setenta y dos"], "correcta": true}]' WHERE id = v_hu;
+
+    j := obtener_preguntas_test(v_t)->'questions';
+    ASSERT (SELECT array_agg(q->>'formato' ORDER BY q->>'formato') FROM jsonb_array_elements(j) q)
+         = ARRAY['hueco','opciones','tarjeta'], 'obtener_preguntas_test: ' || j::text;
+    ASSERT (SELECT q->'options'->0->'alternativas' FROM jsonb_array_elements(j) q WHERE q->>'formato' = 'hueco')
+         = '["setenta y dos"]', 'alternativas del hueco';
+    ASSERT (SELECT q->'options'->0->'alternativas' FROM jsonb_array_elements(j) q WHERE q->>'formato' = 'opciones')
+         = '[]', 'alternativas vacías en opciones';
+    j := preguntas_de_tests(ARRAY[v_t]);
+    ASSERT jsonb_path_exists(j, '$.**.formato ? (@ == "tarjeta")'), 'preguntas_de_tests: ' || j::text;
+    ASSERT jsonb_path_exists(descargar_test(v_t), '$.**.formato ? (@ == "hueco")'), 'descargar_test';
+    ASSERT jsonb_path_exists(obtener_test(v_t), '$.**.formato ? (@ == "hueco")'), 'obtener_test';
+
+    INSERT INTO marcadores(usuario_id, tipo, pregunta_id, contador, actualizado_en)
+    VALUES (jwt_usuario_id(), 'fallo', v_tj, 1, now());
+    ASSERT jsonb_path_exists(mis_fallos(), '$.**.formato ? (@ == "tarjeta")'), 'mis_fallos';
+    PERFORM toggle_favorita_pregunta(v_hu);
+    ASSERT jsonb_path_exists(mis_favoritas(), '$.**.formato ? (@ == "hueco")'), 'mis_favoritas';
+    ASSERT jsonb_path_exists(mis_favoritas_agrupadas(), '$.**.formato ? (@ == "hueco")'), 'mis_favoritas_agrupadas';
+    INSERT INTO repasos(usuario_id, pregunta_id, caja, ultima_en) VALUES (jwt_usuario_id(), v_tj, 1, now() - interval '30 days');
+    ASSERT jsonb_path_exists(preguntas_repaso_test(v_t, 20, true), '$.**.formato ? (@ == "tarjeta")'), 'preguntas_repaso_test';
+    -- El repaso global solo mira tests que el usuario ha hecho alguna vez.
+    INSERT INTO intentos(usuario_id, test_id, tipo) VALUES (jwt_usuario_id(), v_t, 'quiz');
+    ASSERT jsonb_path_exists(preguntas_repaso_global(20, true), '$.**.formato ? (@ == "tarjeta")'), 'preguntas_repaso_global';
+    DELETE FROM marcadores WHERE usuario_id = jwt_usuario_id();
+    DELETE FROM repasos WHERE usuario_id = jwt_usuario_id();
+
+    -- Reanudar: aciertos/fallos solo de opciones; las de memoria aparte.
+    v_int := (iniciar_intento(v_t, 'quiz', 'Memoria sync', ARRAY[v_mc, v_tj, v_hu])->>'attempt_id')::uuid;
+    PERFORM registrar_respuesta(v_int, v_mc, 'a', true, false);
+    PERFORM registrar_respuesta(v_int, v_tj, 'Destapada', true, false);
+    j := reanudar_intento(v_int);
+    ASSERT (j->>'correct')::int = 1 AND (j->>'wrong')::int = 0 AND (j->>'memoria_previas')::int = 1
+       AND (j->>'total_efectivo')::int = 3 AND j->'questions'->0->>'formato' = 'hueco', 'reanudar_intento: ' || j::text;
+    DELETE FROM respuestas WHERE intento_id = v_int;
+    DELETE FROM repasos WHERE usuario_id = jwt_usuario_id();
+
+    -- Temáticos y simulacros solo con preguntas de opciones; el mega test copia todo.
+    UPDATE preguntas SET etiquetas = ARRAY['etq-mem'] WHERE id IN (v_tj, v_hu, v_mc);
+    v_tem := generar_test_tematico('etq-mem', 20);
+    ASSERT (SELECT array_agg(p.formato) FROM test_preguntas tp JOIN preguntas p ON p.id = tp.pregunta_id
+             WHERE tp.test_id = v_tem) = ARRAY['opciones'], 'generar_test_tematico';
+    v_tem := crear_test_tematico_multi(ARRAY['etq-mem'], 20, NULL);
+    ASSERT (SELECT array_agg(p.formato) FROM test_preguntas tp JOIN preguntas p ON p.id = tp.pregunta_id
+             WHERE tp.test_id = v_tem) = ARRAY['opciones'], 'crear_test_tematico_multi';
+    v_mega := crear_mega_test('Mega', ARRAY[v_t]);
+    ASSERT (SELECT count(*) FROM test_preguntas WHERE test_id = v_mega) = 3, 'crear_mega_test';
+END $t$;
+SELECT pg_temp.espera_error($$SELECT crear_simulacro('Sim', _test_de_oposicion_por_titulo('00000000-0000-0000-0000-0000000000b1', 'Memoria sync'), 5, 10)$$,
+    'test_no_apto_simulacro');
+
 \echo 'test_formatos.sql: OK'
