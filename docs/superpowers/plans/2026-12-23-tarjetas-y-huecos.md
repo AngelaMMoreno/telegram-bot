@@ -131,14 +131,11 @@
 - [ ] **Step 5:** Add the new test commands to `scripts/README.md:49-52`.
 - [ ] **Step 6: Commit** `feat(app): pantalla de tarjetas y huecos`.
 
-### Task 7: Deploy + trial test (handoff)
-
-**Files:** Create `/home/ccobos/Documentos/Opo/Ayuntamiento Madrid/Tecnico Medio TIC 2026/Segundo Examen/memoria/prueba_T16.json` (6 preguntas: 3 tarjetas, 3 huecos, from the T16 text)
+### Task 7: Deploy (handoff) — no trial test (Carlos: «no quiero una prueba»)
 
 - [ ] **Step 1:** `git push origin main` (retry ×4 with backoff on network errors).
 - [ ] **Step 2: Handoff to Carlos:** `pg_dump` backup; run `db/migraciones/2026-12-23_formatos_tarjeta_hueco.sql` in pgAdmin; confirm `NOTIFY` ran; redeploy the `app` stack in Dokploy. Give him the rollback file path in case of trouble.
-- [ ] **Step 3:** Verify via API: `rpc/obtener_preguntas_test` of any existing Madrid test returns `formato:'opciones'`.
-- [ ] **Step 4:** Upload the trial test `Memoria · PRUEBA · T16` to the Madrid oposición (id from `rpc` listing; client `Estado/Informática/.trabajo/subida/api.py`) with `subir_test_a_oposicion`. Ask Carlos to try it on phone and computer and report.
+- [ ] **Step 3:** Verify via API: `rpc/obtener_preguntas_test` of any existing Madrid test returns `formato:'opciones'`, and an existing MC test still plays in the real app.
 
 ### Task 8: Content pipeline + group 1 (checkpoint)
 
@@ -153,6 +150,7 @@
 - [ ] **Step 2: Tests** `test_validar_memoria.py`: hueco answer not in source → error; marker/answer count mismatch → error; 9 tarjetas → error; valid sample → OK. Run → FAIL; implement; run → PASS.
 - [ ] **Step 3:** Write group 1 JSONs (T15, T16, T17, T30, T33) per §7 of the spec; `validar_memoria.py tarjetas/T1[5-7].json tarjetas/T30.json tarjetas/T33.json` → exit 0.
 - [ ] **Step 4:** `subir_memoria.py grupo1`; verify via `obtener_test_por_titulo`.
+- [ ] **Step 4b: Test in the real app** (Playwright against https://aprentix.es/tests/, login with `Opo/.env`, desktop + `devices['iPhone 13']`): open `Memoria · T16 …`, answer one tarjeta per rating, one hueco typed, one hueco wrong → «La tenía bien», one destapado; finish and check the summary; check the repaso modal lists them. Then `rpc/resetear_mis_repasos` with that test id to clean Carlos's repaso.
 - [ ] **Step 5: Checkpoint with Carlos** — he studies group 1 and gives corrections (card type, length, number). Apply them to the generation rules in `README.md` and to group 1.
 
 ### Task 9: Groups 2–9 + extra tests + cleanup
@@ -160,5 +158,4 @@
 - [ ] **Step 1:** Write remaining 50 tema JSONs following the corrected rules; `validar_memoria.py tarjetas/*.json` → exit 0.
 - [ ] **Step 2:** Extra tests from `fuente/`: `Memoria · Piezas generales`, `Memoria · Bloques reutilizables`, `Memoria · Cruces de epígrafes`; validate.
 - [ ] **Step 3:** `subir_memoria.py todo && subir_memoria.py extras`; verify 58 Memoria tests exist with the expected question counts.
-- [ ] **Step 4:** Delete `Memoria · PRUEBA · T16` (test + its questions).
 - [ ] **Step 5:** Update the memory note on Aprentix uploads with the Memoria pipeline path.
