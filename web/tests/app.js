@@ -1134,7 +1134,8 @@ on("#pq-tag-add", "keydown", e => {
 /* Fetch + abrir editor por id (para el buscador y demás listas) */
 async function editarPorId(id, refrescar = null) {
   try {
-    const r = await pg(`/preguntas?id=eq.${id}&select=id,enunciado,opciones,explicacion,etiquetas`);
+    // select=* (no una lista) para traer 'formato' sin romper con una BBDD sin esa columna.
+    const r = await pg(`/preguntas?id=eq.${id}&select=*`);
     if (r.length) abrirEditorPregunta(r[0], { refrescar });
     else toast("Pregunta no encontrada");
   } catch (e) { toast(e.message); }
@@ -1233,14 +1234,17 @@ on("#btn-edit-q", "click", () => {
   const q = state.quiz.questions[state.qi];
   editarPorId(q.id, async () => {
     // Refresca la pregunta en memoria (texto, opciones, explicación)
-    const r = await pg(`/preguntas?id=eq.${q.id}&select=id,enunciado,opciones,explicacion,etiquetas`);
+    const r = await pg(`/preguntas?id=eq.${q.id}&select=*`);
     if (r.length) {
       const p = r[0];
       q.text = p.enunciado;
       q.explicacion = p.explicacion;
       q.etiquetas = p.etiquetas || [];
-      q.options = (p.opciones || []).map(o => ({ text: o.texto, isCorrect: !!o.correcta }));
-      $("#quiz-question").textContent = q.text;
+      q.formato = p.formato || q.formato;
+      q.options = (p.opciones || []).map(o => ({ text: o.texto, isCorrect: !!o.correcta, alternativas: o.alternativas || [] }));
+      // En un hueco el enunciado lleva las cajas: no se pisa con el texto plano.
+      if (formatoDe(q) !== "hueco") $("#quiz-question").textContent = q.text;
+      if (formatoDe(q) === "tarjeta" && $("#memoria-respuesta")) $("#memoria-respuesta").textContent = q.options[0]?.text || "";
       if (q.explicacion) {
         const e = $("#quiz-explanation");
         renderExplanation(e, q.explicacion);
@@ -1709,6 +1713,7 @@ function comprobarHuecoActual() {
   });
   $(".memoria-acciones").classList.add("hidden");
   $(".hueco-fallo").classList.remove("hidden");
+  $(".hueco-tenia-bien").focus();   // Enter la elige sin ratón
 }
 
 /* Guarda el resultado de una tarjeta o hueco: 'si' sube la caja de repaso,
@@ -1968,7 +1973,8 @@ document.addEventListener("keydown", e => {
   const tag = (e.target.tagName || "").toLowerCase();
   if (e.target.classList?.contains("hueco-input") && e.key === "Enter") {
     e.preventDefault();
-    if (!state.quiz.answered && !state.quiz.revelada) comprobarHuecoActual();
+    if (state.quiz.answered) $("#btn-next").click();
+    else if (!state.quiz.revelada) comprobarHuecoActual();
     return;
   }
   if (tag === "input" || tag === "textarea") return;

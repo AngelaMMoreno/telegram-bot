@@ -35,7 +35,16 @@ const HUECO = { id: 'q-hu', text: 'El ENS lo regula el RD ____ y la auditoría e
   options: [{ text: '311/2022', isCorrect: true, alternativas: ['RD 311/2022'] },
             { text: '2', isCorrect: true, alternativas: ['dos'] }] };
 
-async function abrir(browser, opciones) {
+// Filas de /preguntas tal como las devuelve PostgREST (select=* trae formato).
+const FILAS = {
+  'q-tj': { id: 'q-tj', enunciado: TARJETA.text, formato: 'tarjeta', explicacion: null, etiquetas: [],
+            opciones: [{ texto: 'básica\nmedia\nalta', correcta: true }] },
+  'q-hu': { id: 'q-hu', enunciado: HUECO.text, formato: 'hueco', explicacion: null, etiquetas: [],
+            opciones: [{ texto: '311/2022', alternativas: ['RD 311/2022'], correcta: true },
+                       { texto: '2', alternativas: ['dos'], correcta: true }] },
+};
+
+async function abrir(browser, opciones, gestor = false) {
   const ctx = await browser.newContext(opciones);
   const page = await ctx.newPage();
   const registradas = [];
@@ -46,6 +55,9 @@ async function abrir(browser, opciones) {
     localStorage.setItem('jwt', 'jwt-de-prueba');
     localStorage.setItem('user', JSON.stringify({ id: 'u1', username: 'carlos', puede_gestionar: false }));
   });
+  if (gestor) await page.addInitScript(() => localStorage.setItem('user',
+    JSON.stringify({ id: 'u1', username: 'carlos', puede_gestionar: true, roles: ['admin'], permisos: ['pregunta.editar'] })));
+  const parches = [];
   await page.route('**/tests/api/**', async route => {
     const url = route.request().url();
     const fn = (url.match(/\/rpc\/([a-z_0-9]+)/) || [])[1];
@@ -56,6 +68,14 @@ async function abrir(browser, opciones) {
     if (fn === 'finalizar_intento') body = { xp: 0 };
     if (fn === 'listar_etiquetas') body = [];
     if (!fn) body = [];
+    const m = url.match(/\/preguntas\?id=eq\.([\w-]+)/);
+    if (m && route.request().method() === 'PATCH') parches.push(JSON.parse(route.request().postData()));
+    if (m && route.request().method() === 'GET') {
+      const fila = { ...FILAS[m[1]] };
+      const sel = decodeURIComponent((url.match(/select=([^&]*)/) || [])[1] || '*');
+      if (sel !== '*') for (const k of Object.keys(fila)) if (!sel.split(',').includes(k)) delete fila[k];
+      body = [fila];
+    }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
   // app.js es un IIFE: para la prueba se exponen sus funciones al final.
@@ -66,7 +86,7 @@ async function abrir(browser, opciones) {
   });
   await page.goto(`${BASE}/tests/`);
   await page.waitForFunction(() => window.__t && typeof __t.startQuiz === 'function');
-  return { ctx, page, registradas, errores };
+  return { ctx, page, registradas, errores, parches };
 }
 
 const formatoActual = page => page.evaluate(() => __t.state.quiz.questions[__t.state.qi].formato || 'opciones');
@@ -156,6 +176,62 @@ async function escenario(browser, opciones, nombre) {
   await page.keyboard.press(' ');                 // Espacio destapa
   await page.keyboard.press('3');                 // 3 = La sabía
   assert.deepEqual([registradas[0].p_correcta, registradas[0].p_parcial], [true, false]);
+  assert.deepEqual(errores, []);
+  await ctx.close();
+
+  // 6) Hueco solo con teclado: Enter comprueba y Enter pasa a la siguiente;
+  //    si falla, el foco va a «La tenía bien» y Enter la elige.
+  ({ ctx, page, registradas, errores } = await abrir(browser, opciones));
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [HUECO, { ...HUECO, id: 'q-hu2' }]);
+  await page.locator('.hueco-input').nth(0).click();
+  await page.keyboard.type('311/2022');
+  await page.keyboard.press('Tab');
+  await page.keyboard.type('2');
+  await page.keyboard.press('Enter');
+  assert.equal(registradas.length, 1);
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => __t.state.qi), 1, `${nombre}: Enter pasa a la siguiente`);
+  await page.locator('.hueco-input').nth(0).click();
+  await page.keyboard.type('3/2010');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent.trim()), 'La tenía bien');
+  await page.keyboard.press('Enter');
+  assert.equal(registradas[1].p_correcta, true);
+  assert.notEqual(registradas[1].p_pregunta_id, registradas[0].p_pregunta_id);   // el orden se baraja
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('#quiz-summary-stats .summary-hero');
+  assert.deepEqual(errores, []);
+  await ctx.close();
+
+  // 7) Editar una tarjeta y un hueco desde el propio test conserva su formato.
+  ({ ctx, page, registradas, errores, parches } = await abrir(browser, opciones, true));
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [TARJETA]);
+  await page.click('button:has-text("Mostrar respuesta")');
+  await page.click('.rate-btn:text-is("La sabía")');
+  await page.evaluate(() => document.querySelector('#btn-edit-q').click());
+  await page.waitForFunction(() => document.querySelector('#pq-opciones').value.length > 0);
+  assert.match(await page.textContent('#pq-opciones-label'), /^Respuesta/, `${nombre}: editor en modo tarjeta`);
+  assert.equal(await page.inputValue('#pq-opciones'), 'básica\nmedia\nalta');
+  await page.evaluate(() => document.querySelector('#form-pregunta').requestSubmit());
+  for (let i = 0; i < 20 && !parches.length; i++) await page.waitForTimeout(100);
+  assert.deepEqual(parches[0].opciones, [{ texto: 'básica\nmedia\nalta', correcta: true }]);
+  await ctx.close();
+
+  ({ ctx, page, registradas, errores, parches } = await abrir(browser, opciones, true));
+  await page.evaluate(q => __t.startQuiz('Memoria', 't16', q), [HUECO]);
+  await page.click('button:has-text("Destapar")');
+  await page.click('.rate-btn:text-is("La sabía")');
+  await page.evaluate(() => document.querySelector('#btn-edit-q').click());
+  await page.waitForFunction(() => document.querySelector('#pq-opciones').value.length > 0);
+  assert.equal(await page.inputValue('#pq-opciones'), '311/2022 | RD 311/2022\n2 | dos');
+  await page.evaluate(() => document.querySelector('#form-pregunta').requestSubmit());
+  for (let i = 0; i < 20 && !parches.length; i++) await page.waitForTimeout(100);
+  assert.deepEqual(parches[0].opciones, [
+    { texto: '311/2022', alternativas: ['RD 311/2022'], correcta: true },
+    { texto: '2', alternativas: ['dos'], correcta: true }]);
+  for (let i = 0; i < 20 && await page.locator('#modal-pregunta:not(.hidden)').count(); i++) await page.waitForTimeout(100);
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#quiz-question .hueco-input').count(), 2, `${nombre}: el hueco sigue con sus cajas`);
   assert.deepEqual(errores, []);
   await ctx.close();
 }
