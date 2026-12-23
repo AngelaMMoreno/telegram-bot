@@ -97,7 +97,7 @@ CREATE TABLE preguntas (
 CREATE INDEX preguntas_emb_idx     ON preguntas USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX preguntas_enunciado_t ON preguntas USING gin  (enunciado gin_trgm_ops);
 CREATE INDEX preguntas_etiquetas_i ON preguntas USING gin  (etiquetas);
-CREATE INDEX preguntas_enunciado_norm_idx ON preguntas (lower(btrim(enunciado)));
+CREATE INDEX preguntas_enunciado_norm_idx ON preguntas USING hash (lower(btrim(enunciado)));
 
 -- Catálogo de etiquetas: cada una tiene descripción, palabras clave, un padre
 -- opcional (jerarquía) y su propio embedding.

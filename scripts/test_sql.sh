@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pruebas SQL de la migración de formatos sobre la réplica local del esquema vivo.
+# Pruebas SQL de las migraciones de formatos e índice de enunciado sobre la réplica local del esquema vivo.
 # Aplica la migración dos veces (idempotencia), ejecuta db/tests/test_formatos.sql,
 # deshace con el rollback (test_rollback.sql) y vuelve a aplicar la migración.
 set -euo pipefail
@@ -14,3 +14,5 @@ scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < "${MIG%.sql}_rollback.sql" >/de
 scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 -f db/tests/test_rollback.sql
 scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < "$MIG" >/dev/null
 echo "migración reaplicada tras el rollback: OK"
+scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 < db/migraciones/2026-12-23b_indice_enunciado_hash.sql >/dev/null
+scripts/db_local.sh psql -q -v ON_ERROR_STOP=1 -f db/tests/test_enunciado_largo.sql
