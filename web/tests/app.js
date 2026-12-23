@@ -1595,16 +1595,35 @@ function tituloPregunta(q) {
   return (linea || "").replace(/^#+\s*/, "");
 }
 
-// Markdown → HTML saneado (sin la marca). Las imágenes cargan en diferido.
+// Lo que puede llevar un ejercicio: texto, tablas, código, plegables e imágenes.
+// Nada de formularios, estilos ni ids (no se puede suplantar la interfaz).
+const PURIFY_RICO = {
+  USE_PROFILES: { html: true },
+  FORBID_TAGS: ["form", "input", "button", "textarea", "select", "option", "style", "iframe", "object", "embed"],
+  FORBID_ATTR: ["style", "id", "action", "formaction", "srcset"],
+  RETURN_DOM_FRAGMENT: true,
+};
+// Imágenes solo propias (Teoría) o data:image; el resto se quita.
+const IMG_PERMITIDA = /^(data:image\/(svg\+xml|png|jpeg|gif|webp);|https:\/\/aprentix\.es\/|\/)/i;
+
+// Markdown → fragmento DOM saneado (sin la marca). Se retoca el DOM, nunca la cadena ya saneada.
 function renderRico(md) {
   const limpio = String(md || "").replace(/^\s*\[\[ejercicio\]\]\s*/, "");
-  const html = window.marked ? marked.parse(limpio, { gfm: true, breaks: false }) : esc(limpio);
-  const seguro = window.DOMPurify ? DOMPurify.sanitize(html) : esc(limpio);
-  return seguro.replace(/<img /g, '<img loading="lazy" ');
+  if (!window.marked || !window.DOMPurify) {
+    const p = document.createElement("p");
+    p.textContent = limpio;
+    return p;
+  }
+  const frag = DOMPurify.sanitize(marked.parse(limpio, { gfm: true, breaks: false }), PURIFY_RICO);
+  frag.querySelectorAll("img").forEach(img => {
+    if (!IMG_PERMITIDA.test(img.getAttribute("src") || "")) img.removeAttribute("src");
+    img.setAttribute("loading", "lazy");
+  });
+  return frag;
 }
 
 function pintarRico(el, md) {
-  el.innerHTML = renderRico(md);
+  el.replaceChildren(renderRico(md));
   el.classList.add("md-rico");
   if (window.hljs) el.querySelectorAll("pre code").forEach(c => hljs.highlightElement(c));
 }
