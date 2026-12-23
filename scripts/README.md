@@ -49,6 +49,7 @@ Comprobaciones:
 python -m unittest discover -s scripts/tests
 node scripts/tests/test_theory_links.cjs
 node scripts/tests/test_memoria.cjs
+node scripts/tests/test_service_worker.cjs
 node scripts/tests/e2e_memoria.cjs   # Playwright; NODE_PATH a un node_modules con playwright
 node --check web/tests/app.js
 node --check web/teoria/app.js

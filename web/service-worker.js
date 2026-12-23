@@ -24,7 +24,7 @@
 
 // Invalida los assets anteriores para cargar los enlaces de preguntas a teoría
 // y la apertura directa del documento en el visor.
-const CACHE_VERSION = "aprentix-v21";
+const CACHE_VERSION = "aprentix-v22";
 const SHELL_CACHE   = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -99,6 +99,7 @@ self.addEventListener("activate", (event) => {
 // cubre includes("/api/") para no cachear nunca datos dinámicos.
 function isApi(url)      { return url.pathname.includes("/api/"); }
 function isNavigation(r) { return r.mode === "navigate"; }
+function isCodigo(url)   { return /\.(js|css)$/i.test(url.pathname); }
 function isStatic(url) {
   return /\.(css|js|svg|png|jpg|jpeg|webp|ico|woff2?|ttf|webmanifest)$/i.test(
     url.pathname
@@ -147,7 +148,27 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Estáticos: stale-while-revalidate.
+  // Código (js, css): red primero, revalidando la caché HTTP del navegador
+  // (cache: "no-cache"), y la copia cacheada solo sin conexión. Con
+  // stale-while-revalidate un app.js viejo seguía mandando tras un despliegue
+  // (p. ej. pintaba las tarjetas como preguntas de opciones).
+  if (isCodigo(url)) {
+    event.respondWith(
+      (async () => {
+        const cache = await caches.open(RUNTIME_CACHE);
+        try {
+          const res = await fetch(req, { cache: "no-cache" });
+          if (res && res.status === 200) cache.put(req, res.clone());
+          return res;
+        } catch (_) {
+          return (await cache.match(req)) || Response.error();
+        }
+      })()
+    );
+    return;
+  }
+
+  // Resto de estáticos (imágenes, fuentes…): stale-while-revalidate.
   if (isStatic(url)) {
     event.respondWith(
       (async () => {

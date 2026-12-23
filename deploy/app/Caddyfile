@@ -61,6 +61,9 @@
 
     # ── App de tests (SPA estática) ───────────────────────────────────
     handle_path /tests/* {
+        # El navegador revalida siempre (304 si no ha cambiado): sin esto,
+        # tras un despliegue podía seguir usando un app.js viejo días.
+        header Cache-Control "no-cache"
         root * /srv/tests
         try_files {path} /index.html
         file_server
